@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Bridge — chat para o Claude Code</title>
+<meta name="description" content="Um chat no estilo ChatGPT para o Claude Code, no navegador e no celular. Windows, Mac e Linux.">
+<meta property="og:title" content="Claude Bridge">
+<meta property="og:description" content="Chat no estilo ChatGPT para o Claude Code. Windows, Mac e Linux. Programe até pelo celular.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root { --bg:#191919; --card:#242424; --b:#353535; --t:#ececec; --m:#a0a0a0; --a:#d97757; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--t); font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 20px 60px; }
+  .logo { width:64px; height:64px; }
+  h1 { font-size: 38px; margin: 10px 0 4px; letter-spacing: -.5px; }
+  .lead { color: var(--m); font-size: 18px; margin: 0 0 28px; }
+  .card { background: var(--card); border:1px solid var(--b); border-radius: 16px; padding: 22px 22px 18px; margin: 18px 0; }
+  .card h2 { margin: 0 0 6px; font-size: 20px; }
+  .tabs { display:flex; gap:6px; margin: 10px 0 14px; flex-wrap: wrap; }
+  .tabs button { background: transparent; color: var(--m); border:1px solid var(--b); border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 14px; cursor: pointer; }
+  .tabs button.on { background: var(--a); border-color: var(--a); color: #fff; }
+  .cmd { display:flex; gap:8px; align-items:stretch; }
+  .cmd code { flex:1; min-width:0; background:#111; border:1px solid var(--b); border-radius:10px; padding: 12px 14px; font: 14px/1.4 ui-monospace,Consolas,monospace; overflow-x:auto; white-space: nowrap; }
+  .cmd button { background: var(--a); color:#fff; border:0; border-radius:10px; padding: 0 18px; font: inherit; font-weight: 600; cursor:pointer; }
+  ol { padding-left: 22px; margin: 12px 0 4px; } li { margin: 4px 0; }
+  .m { color: var(--m); font-size: 14px; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit,minmax(200px,1fr)); gap: 12px; margin-top: 10px; }
+  .feat { background: var(--card); border:1px solid var(--b); border-radius: 14px; padding: 14px 16px; }
+  .feat b { display:block; margin-bottom: 2px; }
+  a { color: var(--a); }
+  kbd { background:#333; border-radius:5px; padding: 1px 6px; font-size: 13px; }
+  @media (max-width:560px){ h1{font-size:30px} .cmd{flex-direction:column} .cmd button{padding:10px} .cmd code{white-space:normal; word-break:break-all} }
+</style>
+</head>
+<body>
+<main>
+  <svg class="logo" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#262626"/><g stroke="#d97757" stroke-width="9" stroke-linecap="round"><path d="M50 22v56M22 50h56M30 30l40 40M70 30 30 70"/></g></svg>
+  <h1>Claude Bridge</h1>
+  <p class="lead">Um chat no estilo ChatGPT para o <b>Claude Code</b>. Converse por texto ou voz, veja o Claude criar arquivos e rodar comandos — no computador ou <b>pelo celular</b>, de qualquer lugar.</p>
+
+  <div class="card">
+    <h2>Instalar</h2>
+    <p class="m" style="margin:0">Você precisa ter o <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a> instalado e com login feito. A instalação leva cerca de 1 minuto e não pede senha de administrador.</p>
+    <div class="tabs" id="tabs">
+      <button data-os="win">Windows</button><button data-os="mac">Mac</button><button data-os="linux">Linux</button>
+    </div>
+    <div id="how"></div>
+  </div>
+
+  <div class="grid">
+    <div class="feat"><b>💬 Igual ao ChatGPT</b><span class="m">Conversas salvas, busca, Markdown e código com destaque.</span></div>
+    <div class="feat"><b>🎙️ Fale em vez de digitar</b><span class="m">Ditado em português e respostas lidas em voz alta.</span></div>
+    <div class="feat"><b>📱 Pelo celular</b><span class="m">Instale como app no iPhone/Android e chame pela Siri.</span></div>
+    <div class="feat"><b>🔒 Com segurança</b><span class="m">Código de acesso próprio; o Claude pede permissão antes de agir.</span></div>
+  </div>
+
+  <div class="card">
+    <h2>Depois de instalar</h2>
+    <ol>
+      <li>Abra o atalho <b>Claude Bridge</b> (ou digite <kbd>claude-bridge</kbd> no terminal). O chat abre no navegador.</li>
+      <li>Para usar no celular: no chat, abra <b>Instalador → Celular</b> e aponte a câmera para o código QR.</li>
+      <li>Para usar fora de casa, instale o <a href="https://tailscale.com/download" target="_blank" rel="noopener">Tailscale</a> no computador e no celular (grátis) e rode <kbd>claude-bridge --celular</kbd>.</li>
+    </ol>
+  </div>
+  <p class="m">Código aberto: <a href="https://github.com/dradeisepim/claude-bridge">github.com/dradeisepim/claude-bridge</a> · Projeto independente, não é um produto oficial da Anthropic.</p>
+</main>
+<script>
+  const SITE = location.origin + location.pathname.replace(/[^/]*$/, '');
+  const OS = {
+    win: { steps: ['Abra o <b>PowerShell</b> (aperte <kbd>Windows</kbd>, digite <i>PowerShell</i> e Enter).', 'Cole o comando abaixo e aperte <kbd>Enter</kbd>.', 'Quando terminar, o Claude Bridge abre sozinho.'], cmd: `irm ${SITE}install.ps1 | iex` },
+    mac: { steps: ['Abra o <b>Terminal</b> (<kbd>⌘ Espaço</kbd>, digite <i>Terminal</i> e Enter).', 'Cole o comando abaixo e aperte <kbd>Enter</kbd>.', 'Quando terminar, o Claude Bridge abre sozinho. O app fica em <b>Aplicativos</b> do seu usuário.'], cmd: `curl -fsSL ${SITE}install.sh | bash` },
+    linux: { steps: ['Abra o <b>Terminal</b>.', 'Cole o comando abaixo e aperte <kbd>Enter</kbd>.', 'Quando terminar, o Claude Bridge abre sozinho e aparece no menu de aplicativos.'], cmd: `curl -fsSL ${SITE}install.sh | bash` }
+  };
+  const ua = navigator.userAgent;
+  let cur = /Windows/i.test(ua) ? 'win' : /Mac OS X|Macintosh/i.test(ua) && !/iPhone|iPad/i.test(ua) ? 'mac' : /Linux|X11/i.test(ua) && !/Android/i.test(ua) ? 'linux' : 'win';
+  const mobile = /iPhone|iPad|Android/i.test(ua);
+  function show(os) {
+    cur = os;
+    document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.os === os));
+    const o = OS[os];
+    document.getElementById('how').innerHTML = (mobile ? '<p class="m">📱 Você está no celular: abra este link no <b>computador</b> para instalar. Depois o celular se conecta a ele.</p>' : '') +
+      '<div class="cmd"><code id="c"></code><button id="cp">Copiar</button></div><ol>' + o.steps.map((s) => `<li>${s}</li>`).join('') + '</ol>';
+    document.getElementById('c').textContent = o.cmd;
+    document.getElementById('cp').onclick = (e) => navigator.clipboard.writeText(o.cmd).then(() => { e.target.textContent = 'Copiado!'; setTimeout(() => (e.target.textContent = 'Copiar'), 1500); });
+  }
+  document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => show(b.dataset.os)));
+  show(cur);
+</script>
+</body>
+</html>

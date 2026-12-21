@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss: http://127.0.0.1:8765 http://localhost:8765; media-src 'self'">
+<title>Claude Bridge</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Claude">
+<meta name="theme-color" content="#212121">
+<link rel="stylesheet" href="vendor/github-dark.min.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="side-top">
+      <button id="newChat" class="new-chat" title="Nova conversa (Ctrl+Shift+O)">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
+        <span>Nova conversa</span>
+      </button>
+      <button id="collapse" class="icon-btn" title="Recolher barra lateral">
+        <svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="4" width="18" height="16" rx="3" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M9 4v16" stroke="currentColor" stroke-width="1.8"/></svg>
+      </button>
+    </div>
+    <input id="search" class="search" placeholder="Buscar conversas">
+    <nav id="convList"></nav>
+    <div class="side-bottom">
+      <div id="connBox" class="conn" title="Estado da conexão com o Claude Code (clique para detalhes)">
+        <span id="connDot" class="dot off"></span>
+        <div class="conn-text"><div id="connLabel">Desconectado</div><div id="connDetail" class="muted small"></div></div>
+      </div>
+      <button id="endSession" class="side-btn" title="Encerra o Claude Code e o componente da conta administradora, liberando a memória">
+        <svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 3v9M6.3 7.5a8 8 0 1 0 11.4 0" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+        Encerrar sessão do Claude Code
+      </button>
+      <button id="openManual" class="side-btn" title="Manual de uso, com opção de ouvir">
+        <svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2V5zM4 19a2 2 0 0 1 2-2h13" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></svg>
+        Manual
+      </button>
+      <button id="openInstaller" class="side-btn" title="Link de instalação para outras pessoas (Windows, Mac e Linux) e acesso pelo celular">
+        <svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 3v12M7 10l5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Instalador
+      </button>
+      <button id="openSettings" class="side-btn">
+        <svg viewBox="0 0 24 24" width="16" height="16"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="2" fill="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        Configurações
+      </button>
+    </div>
+  </aside>
+
+  <main id="main">
+    <header id="topbar">
+      <button id="expand" class="icon-btn hidden" title="Mostrar barra lateral">
+        <svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="4" width="18" height="16" rx="3" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M9 4v16" stroke="currentColor" stroke-width="1.8"/></svg>
+      </button>
+      <div class="title-wrap"><div id="convTitle">Claude Bridge</div><div id="convFolder" class="muted small" title="Pasta de trabalho do Claude nesta conversa (clique para abrir)"></div></div>
+      <div id="activity" class="activity hidden"><span class="spinner"></span><span id="activityText">Claude está trabalhando…</span></div>
+    </header>
+
+    <section id="scroller">
+      <div id="welcome" class="welcome">
+        <div class="logo">✳</div>
+        <h1>Como posso ajudar?</h1>
+        <p class="muted">Converse por texto ou voz com o Claude Code, que roda no computador (usuário <b id="adminName">—</b>).<br>Ele pode criar e editar arquivos, executar comandos e desenvolver projetos — sempre pedindo sua confirmação para ações sensíveis.</p>
+        <div class="suggestions">
+          <button class="sugg">Liste os arquivos da pasta de trabalho</button>
+          <button class="sugg">Crie um script Python que organize meus downloads por tipo</button>
+          <button class="sugg">Quanta memória RAM está livre agora?</button>
+        </div>
+      </div>
+      <div id="messages"></div>
+    </section>
+
+    <footer id="composer">
+      <div id="micMeter" class="mic-meter hidden">
+        <span id="micDot" class="mic-dot"></span>
+        <div class="mic-track"><div id="micBar" class="mic-bar"></div></div>
+        <span id="micText">Ouvindo… fale normalmente; paro sozinho quando você terminar</span>
+        <button id="micStop" class="btn ghost">Parar</button>
+      </div>
+      <div class="composer-box">
+        <textarea id="input" rows="1" placeholder="Envie uma mensagem para o Claude Code"></textarea>
+        <div class="composer-actions">
+          <button id="micBtn" class="round-btn" title="Falar (Ctrl+M)">
+            <svg viewBox="0 0 24 24" width="20" height="20"><rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="2" fill="none"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+          </button>
+          <button id="sendBtn" class="round-btn primary" title="Enviar (Enter)" disabled>
+            <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button id="stopBtn" class="round-btn primary hidden" title="Interromper (Esc)">
+            <svg viewBox="0 0 24 24" width="16" height="16"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="hint muted small"><span id="modeHint"></span> · Enter envia, Shift+Enter quebra linha · O Claude pode cometer erros; revise ações importantes.</div>
+    </footer>
+  </main>
+</div>
+
+<div id="modal" class="modal hidden">
+  <div class="modal-card">
+    <h2>Configurações</h2>
+    <label>Pasta de trabalho para novas conversas
+      <input id="setWorkspace" type="text">
+    </label>
+    <label>Permissões do Claude
+      <select id="setMode">
+        <option value="default">Perguntar antes de editar arquivos e executar comandos (recomendado)</option>
+        <option value="acceptEdits">Aceitar edições de arquivos automaticamente; perguntar comandos</option>
+        <option value="auto">Automático: um classificador decide e pergunta quando houver dúvida</option>
+        <option value="plan">Somente planejar (não executa nada)</option>
+      </select>
+    </label>
+    <label>Modelo
+      <select id="setModel">
+        <option value="">Padrão do Claude Code</option>
+        <option value="opus">Opus</option>
+        <option value="sonnet">Sonnet</option>
+        <option value="haiku">Haiku</option>
+      </select>
+    </label>
+    <label class="check"><input id="setSpeak" type="checkbox"> Ler respostas em voz alta</label>
+    <label class="check"><input id="setAutoSend" type="checkbox"> Enviar automaticamente ao terminar de ditar</label>
+    <div class="modal-info muted small" id="setInfo"></div>
+    <div class="modal-actions">
+      <button id="openLogs" class="btn ghost">Abrir registros</button>
+      <span style="flex:1"></span>
+      <button id="cancelSettings" class="btn ghost">Cancelar</button>
+      <button id="saveSettings" class="btn">Salvar</button>
+    </div>
+  </div>
+</div>
+<div id="manualModal" class="modal hidden">
+  <div class="modal-card manual-card">
+    <div class="manual-head">
+      <div class="manual-tabs">
+        <button id="tabManual" class="tab active">Manual de uso</button>
+        <button id="tabRecup" class="tab">Se algo der errado</button>
+      </div>
+      <span style="flex:1"></span>
+      <button id="manualListenAll" class="btn">🔊 Ouvir tudo</button>
+      <button id="manualStop" class="btn ghost hidden">■ Parar áudio</button>
+      <button id="manualClose" class="icon-btn" title="Fechar (Esc)">✕</button>
+    </div>
+    <div id="manualBody" class="manual-body md"></div>
+  </div>
+</div>
+<div id="instModal" class="modal hidden">
+  <div class="modal-card manual-card">
+    <div class="manual-head">
+      <div class="manual-tabs">
+        <button id="tabShare" class="tab active">Compartilhar</button>
+        <button id="tabPhone" class="tab">Celular</button>
+      </div>
+      <span style="flex:1"></span>
+      <button id="instClose" class="icon-btn" title="Fechar (Esc)">✕</button>
+    </div>
+    <div id="instBody" class="manual-body inst"></div>
+  </div>
+</div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/purify.min.js"></script>
+<script src="vendor/highlight.min.js"></script>
+<script src="webhost.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
