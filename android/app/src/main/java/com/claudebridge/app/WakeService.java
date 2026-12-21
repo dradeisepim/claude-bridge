@@ -68,8 +68,17 @@ public class WakeService extends Service implements RecognitionListener {
         if (ACTION_RESUME.equals(a)) { resume(); return START_STICKY; }
         if (ACTION_PAUSE.equals(a)) { pause(); return START_STICKY; }
         Notification n = notification("Carregando o reconhecimento de voz…");
-        if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
-        else startForeground(1, n);
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            else startForeground(1, n);
+        } catch (Exception e) {
+            // Android 14: o microfone nao pode ser ligado em segundo plano. Em vez de travar, pede um toque.
+            Log.w(TAG, "nao deu para ligar a escuta em segundo plano: " + e.getMessage());
+            notifyTapToResume(this);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        getSystemService(NotificationManager.class).cancel(2);
         running = true;
         if (wakeLock == null) {
             wakeLock = ((PowerManager) getSystemService(Context.POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "claudebridge:escuta");
@@ -99,6 +108,7 @@ public class WakeService extends Service implements RecognitionListener {
             speech = new SpeechService(rec, 16000.0f);
             speech.startListening(this);
             waking = false;
+            lastW1End = -100; // novo reconhecedor: o tempo do audio recomeca do zero
             status = "Ouvindo “Ok Cláudio”";
             update("Diga “Ok Cláudio” ou “Oi Cláudio”");
         } catch (Exception e) {
@@ -109,27 +119,47 @@ public class WakeService extends Service implements RecognitionListener {
         }
     }
 
-    /** Regra testada: "cláudio/cláudia" com confianca >= 0.5, no inicio da fala ou logo apos "ok/oi/olá". */
+    /** Fim (em segundos do audio) do ultimo "ok/oi/olá" que fechou uma fala — para aceitar "Ok… Cláudio" com pausa curta. */
+    private double lastW1End = -100;
+
+    /**
+     * Regra (testada no Moto g05): "cláudio/cláudia" com confianca >= 0.5 LOGO APOS "ok/oi/olá" — na mesma fala,
+     * ou no inicio da fala seguinte se a anterior terminou em "ok/oi/olá" ha menos de 2 s.
+     * O nome solto ("o Cláudio disse…") nao ativa.
+     */
     boolean isWake(String hyp) {
         try {
             JSONObject o = new JSONObject(hyp);
             lastHeard = o.optString("text", "");
             JSONArray r = o.optJSONArray("result");
-            if (r == null) return false;
+            if (r == null || r.length() == 0) return false;
+            double prevW1End = lastW1End;
+            JSONObject lastWord = r.getJSONObject(r.length() - 1);
+            lastW1End = w1.contains(lastWord.optString("word")) ? lastWord.optDouble("end", -100) : -100;
             for (int i = 0; i < r.length(); i++) {
                 JSONObject w = r.getJSONObject(i);
                 if (!w2.contains(w.optString("word")) || w.optDouble("conf", 0) < MIN_CONF) continue;
-                if (i == 0) return true;
-                String prev = r.getJSONObject(i - 1).optString("word");
-                if (w1.contains(prev) || "[unk]".equals(prev)) return true;
+                if (i == 0) { if (w.optDouble("start", 0) - prevW1End < 1.5) return true; continue; }
+                if (w1.contains(r.getJSONObject(i - 1).optString("word"))) return true;
             }
         } catch (Exception ignored) {}
         return false;
     }
 
-    @Override public void onResult(String hyp) { if (!waking && isWake(hyp)) main.post(this::onWake); }
-    @Override public void onFinalResult(String hyp) { if (!waking && isWake(hyp)) main.post(this::onWake); }
-    @Override public void onPartialResult(String hyp) {}
+    private String lastPartialLog = "";
+    @Override public void onResult(String hyp) { Log.i(TAG, "result " + hyp.replaceAll("\\s+", " ")); if (!waking && isWake(hyp)) main.post(this::onWake); }
+    @Override public void onFinalResult(String hyp) { Log.i(TAG, "final " + hyp.replaceAll("\\s+", " ")); if (!waking && isWake(hyp)) main.post(this::onWake); }
+    @Override public void onPartialResult(String hyp) {
+        if (hyp.equals(lastPartialLog)) return;
+        lastPartialLog = hyp;
+        Log.i(TAG, "partial " + hyp.replaceAll("\\s+", " "));
+        // reage ja no meio da fala, mas so com o par completo ("ok/oi/olá" + "cláudio/cláudia") colado
+        try {
+            String[] p = new JSONObject(hyp).optString("partial", "").trim().split("\\s+");
+            for (int i = 1; i < p.length; i++)
+                if (w1.contains(p[i - 1]) && w2.contains(p[i]) && !waking) { main.post(this::onWake); return; }
+        } catch (Exception ignored) {}
+    }
     @Override public void onError(Exception e) { Log.e(TAG, "erro", e); status = "Erro: " + e.getMessage(); main.postDelayed(this::startListening, 5000); }
     @Override public void onTimeout() { startListening(); }
 
@@ -177,6 +207,20 @@ public class WakeService extends Service implements RecognitionListener {
             .addAction(new Notification.Action.Builder(null, "Desligar", stop).build())
             .build();
     }
+    /** Aviso "Toque para voltar a ouvir" (quando o Android nao deixa religar sozinho). */
+    static void notifyTapToResume(Context c) {
+        try {
+            NotificationManager nm = c.getSystemService(NotificationManager.class);
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Escuta do “Ok Cláudio”", NotificationManager.IMPORTANCE_LOW));
+            PendingIntent pi = PendingIntent.getActivity(c, 3, new Intent(c, StartActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE);
+            nm.notify(2, new Notification.Builder(c, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle("Ok Cláudio desligado")
+                .setContentText("Toque aqui para voltar a ouvir")
+                .setContentIntent(pi).setAutoCancel(true).build());
+        } catch (Exception ignored) {}
+    }
+
     private void update(String text) { getSystemService(NotificationManager.class).notify(1, notification(text)); }
 
     @Override public void onDestroy() {

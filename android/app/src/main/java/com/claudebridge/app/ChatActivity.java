@@ -45,6 +45,7 @@ public class ChatActivity extends Activity {
     private String pendingQuick = null;
     private final Handler h = new Handler(Looper.getMainLooper());
     private String loadedLink = null;
+    private android.os.PowerManager.WakeLock screenLock;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override protected void onCreate(Bundle b) {
@@ -99,6 +100,13 @@ public class ChatActivity extends Activity {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            // com o celular bloqueado o Android apaga a tela em 10 s sem toque: mantem acesa 2 min para ver a resposta
+            try {
+                if (screenLock == null) screenLock = ((android.os.PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(
+                    android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "claudebridge:resposta");
+                screenLock.setReferenceCounted(false);
+                screenLock.acquire(120000);
+            } catch (Exception ignored) {}
         }
         String texto = i != null ? i.getStringExtra(EXTRA_TEXTO) : null;
         boolean voz = i != null && i.getBooleanExtra(EXTRA_VOZ, false);
@@ -223,6 +231,7 @@ public class ChatActivity extends Activity {
     @Override protected void onPause() { destroySr(); resumeWake(); super.onPause(); }
     @Override protected void onStop() {
         super.onStop();
+        if (screenLock != null && screenLock.isHeld()) screenLock.release();
         setShowWhenLocked(false); setTurnScreenOn(false);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }

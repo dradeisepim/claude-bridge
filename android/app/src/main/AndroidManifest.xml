@@ -38,6 +38,7 @@
 
         <!-- configuracoes: link do computador, permissoes e escuta do Ok Claudio -->
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+            android:taskAffinity="com.claudebridge.app.config"
             android:label="Configurações">
             <!-- configuracao automatica a partir do app web: claudebridge://setup?u=<link> -->
             <intent-filter>
@@ -53,11 +54,17 @@
             android:taskAffinity=".listen"
             android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
 
+        <!-- tela invisivel que religa a escuta (o Android 14 nao deixa ligar o microfone em segundo plano) -->
+        <activity android:name=".StartActivity" android:exported="false" android:excludeFromRecents="true"
+            android:noHistory="true" android:taskAffinity="com.claudebridge.app.start"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service android:name=".WakeService" android:exported="false"
             android:foregroundServiceType="microphone" />
 
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+            <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
         </receiver>
     </application>
 </manifest>
