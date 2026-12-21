@@ -10,6 +10,9 @@
   const hash = new URLSearchParams(location.hash.slice(1));
   if (hash.get('t')) localStorage.setItem('cb_token', hash.get('t'));
   const quick = { texto: hash.get('texto') || hash.get('q'), voz: hash.get('voz') === '1', novo: hash.get('novo') === '1', abrir: hash.get('abrir') };
+  // aberto como aplicativo (icone, "Ok Google, abrir Claude Bridge"): ja comeca ouvindo, se a opcao estiver ligada
+  if (hash.get('app') === '1' && localStorage.getItem('cb_ouvir_ao_abrir') !== '0') quick.voz = true;
+  let autoVoice = quick.voz;
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   let token = localStorage.getItem('cb_token') || '';
 
@@ -68,9 +71,18 @@
       const inp = document.getElementById('input'); if (inp) inp.placeholder = (finalText + interim) || 'Ouvindo…';
     };
     rec.onerror = (e) => {
+      if (autoVoice && (e.error === 'not-allowed' || e.error === 'service-not-allowed')) {
+        // o navegador exige um toque antes de ligar o microfone: oferece o botao
+        autoVoice = false; rec = null;
+        emit({ type: 'speech_error', message: 'Toque em “Falar” para começar.' });
+        setTimeout(() => { try { toast('Toque para falar com o Claude', false, { label: '🎙️ Falar', fn: () => toggleMic() }); } catch {} }, 50);
+        return;
+      }
+      autoVoice = false;
       const msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'O navegador bloqueou o microfone. Permita o microfone para este site nas configurações.' : e.error === 'no-speech' ? 'Não captei sua voz. Tente de novo mais perto do microfone.' : 'Erro no ditado: ' + e.error;
       rec = null; emit({ type: 'speech_error', message: msg });
     };
+    rec.onstart = () => { autoVoice = false; };
     rec.onend = () => { if (rec) { rec = null; emit({ type: 'speech_final', text: finalText.trim() }); } };
     try { rec.start(); } catch (e) { rec = null; emit({ type: 'speech_error', message: 'Não consegui ligar o microfone: ' + e.message }); }
   }

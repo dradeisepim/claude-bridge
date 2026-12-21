@@ -19,7 +19,7 @@ rep('<title>Claude Bridge</title>', `<title>Claude Bridge</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Claude">
+<meta name="apple-mobile-web-app-title" content="Claude Bridge">
 <meta name="theme-color" content="#212121">`);
 rep('content="width=device-width, initial-scale=1"', 'content="width=device-width, initial-scale=1, viewport-fit=cover"');
 rep('<script src="app.js"></script>', '<script src="webhost.js"></script>\n<script src="app.js"></script>');

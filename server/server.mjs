@@ -57,7 +57,7 @@ function tokenOk(cfg, t) {
 export function lanUrls(port) {
   const out = [];
   for (const [name, list] of Object.entries(os.networkInterfaces())) for (const a of list || []) {
-    if (a.family !== 'IPv4' || a.internal) continue;
+    if (a.family !== 'IPv4' || a.internal || a.address.startsWith('169.254.')) continue;
     out.push({ name, url: `http://${a.address}:${port}/`, tailscale: a.address.startsWith('100.') });
   }
   return out;

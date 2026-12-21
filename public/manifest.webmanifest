@@ -1,10 +1,12 @@
 {
   "name": "Claude Bridge",
-  "short_name": "Claude",
+  "short_name": "Claude Bridge",
   "description": "Programe com o Claude Code do seu computador, de qualquer lugar.",
-  "start_url": "./",
+  "id": "./",
+  "start_url": "./#app=1",
   "scope": "./",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#212121",
   "theme_color": "#212121",
   "lang": "pt-BR",
@@ -12,5 +14,9 @@
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Falar com o Claude", "short_name": "Falar", "url": "./#voz=1", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
+    { "name": "Nova conversa", "short_name": "Nova", "url": "./#novo=1", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] }
   ]
 }

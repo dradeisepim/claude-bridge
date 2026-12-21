@@ -623,10 +623,16 @@ async function renderPhone(body) {
   body.appendChild(copyRow('🔑 <b>Código de acesso</b>', info.token));
   body.insertAdjacentHTML('beforeend', https ? '' : `<p class="notice err">Este link só funciona com o celular no mesmo Wi-Fi do computador, e sem microfone. Para usar da rua (e com voz), o Tailscale precisa estar ligado — veja abaixo.</p>`);
   body.insertAdjacentHTML('beforeend', `
-    <h3>1. Instalar no iPhone como aplicativo</h3>
-    <ol><li>Abra o link no <b>Safari</b> do iPhone.</li><li>Toque em <b>Compartilhar</b> (quadrado com a seta) → <b>Adicionar à Tela de Início</b>.</li><li>Pronto: o ícone <b>Claude</b> aparece junto dos seus apps.</li></ol>
-    <h3>2. Falar com a Siri: “E aí Siri, Claude”</h3>
-    <p class="muted small">O iPhone só deixa a própria Siri ficar escutando o tempo todo, então a frase começa com “E aí Siri”. O resto fica igual: você fala e ele programa no computador.</p>
+    <h3>📱 Android</h3>
+    <ol><li>Instale o app <b>Tailscale</b> (Play Store) e entre com a <b>mesma conta</b> do computador.</li>
+      <li>Leia o código QR acima com a câmera e abra o link no <b>Chrome</b>.</li>
+      <li>No Chrome, toque em <b>⋮</b> → <b>Instalar app</b> (ou <b>Adicionar à tela inicial</b>).</li>
+      <li>Pronto: o ícone <b>Claude Bridge</b> aparece junto dos seus apps.</li></ol>
+    <p><b>Por voz:</b> diga <b>“Ok Google, abrir Claude Bridge”</b>. O app abre <b>já ouvindo</b>: fale o que quer (“crie um site de receitas”) e o Claude começa a programar no computador.</p>
+    <p class="muted small">Segurando o dedo no ícone aparecem os atalhos <b>Falar com o Claude</b> e <b>Nova conversa</b>; dá para arrastá-los para a tela inicial. Para o app não começar ouvindo, desligue em Configurações.</p>
+    <h3>🍎 iPhone</h3>
+    <ol><li>Instale o app <b>Tailscale</b> (App Store) e entre com a mesma conta.</li><li>Abra o link no <b>Safari</b>.</li><li>Toque em <b>Compartilhar</b> (quadrado com a seta) → <b>Adicionar à Tela de Início</b>.</li></ol>
+    <p><b>Por voz com a Siri</b> (“E aí Siri, Claude”): crie um atalho:</p>
     <ol><li>Abra o app <b>Atalhos</b> → <b>+</b> (novo atalho).</li>
       <li>Adicione a ação <b>Ditar Texto</b> (idioma: Português (Brasil)).</li>
       <li>Adicione a ação <b>Codificar URL</b> (ela usa o Texto Ditado sozinha).</li>
@@ -634,9 +640,10 @@ async function renderPhone(body) {
       <li>Adicione a ação <b>Abrir URLs</b> (ela usa o Texto).</li>
       <li>Dê o nome <b>Claude</b> ao atalho.</li></ol>`);
   if (info.link) body.appendChild(copyRow('Endereço para o atalho (termina em <code>texto=</code>)', info.link + '&texto='));
-  body.insertAdjacentHTML('beforeend', `<p class="muted small">Agora diga: <b>“E aí Siri, Claude”</b>. Ela pergunta o que você quer, você fala (“crie um site de receitas”), e o Claude começa a trabalhar no computador. A resposta aparece no celular e pode ser lida em voz alta (Configurações → Ler respostas em voz alta).</p>
-    <h3>3. Usar fora de casa (Tailscale)</h3>
-    <p class="muted small">O Tailscale cria uma ligação particular e criptografada entre o celular e o computador, sem abrir o computador para a internet. Instale o app <b>Tailscale</b> no iPhone e entre com a <b>mesma conta</b> usada no computador. ${info.tailscale ? '✅ Já está ligado neste computador.' : '⏳ Ainda não está ligado neste computador.'}</p>`);
+  body.insertAdjacentHTML('beforeend', `<p class="muted small">Depois diga <b>“E aí Siri, Claude”</b>, fale o que quer, e o Claude começa a trabalhar no computador.</p>
+    <h3>🔒 Por que o Tailscale?</h3>
+    <p class="muted small">Ele cria uma ligação particular e criptografada entre o celular e o computador, para você programar da rua sem abrir o computador para a internet. Também libera o microfone no navegador. ${info.tailscale ? '✅ Já está ligado neste computador.' : '⏳ Ainda não está ligado neste computador.'}</p>
+    <p class="muted small">Dica: em Configurações, ligue <b>Ler respostas em voz alta</b> para ouvir o que o Claude fez sem olhar a tela.</p>`);
 }
 
 // ---------------- Configuracoes ----------------
@@ -647,6 +654,8 @@ function openSettingsModal() {
   $('setWorkspace').value = s.workspace || (state.init && state.init.workspace) || '';
   $('setMode').value = s.permissionMode; $('setModel').value = s.model || '';
   $('setSpeak').checked = !!s.speak; $('setAutoSend').checked = !!s.autoSend;
+  $('setAutoListenWrap').classList.toggle('hidden', !isWeb);
+  $('setAutoListen').checked = localStorage.getItem('cb_ouvir_ao_abrir') !== '0';
   $('setInfo').textContent = `Você: ${state.init?.clientUser} · Claude Code roda como: ${state.init?.adminUser} · Histórico salvo em %APPDATA%\\ClaudeBridge\\conversas`;
   $('modal').classList.remove('hidden');
 }
@@ -654,6 +663,7 @@ async function saveSettings() {
   const s = state.settings;
   s.workspace = $('setWorkspace').value.trim(); s.permissionMode = $('setMode').value; s.model = $('setModel').value;
   s.speak = $('setSpeak').checked; s.autoSend = $('setAutoSend').checked;
+  if (isWeb) localStorage.setItem('cb_ouvir_ao_abrir', $('setAutoListen').checked ? '1' : '0');
   await call('saveSettings', { data: JSON.stringify(s) });
   if (state.current && !state.current.items.length) { state.current.cwd = s.workspace; $('convFolder').textContent = s.workspace ? '📁 ' + s.workspace : ''; }
   $('modal').classList.add('hidden'); applySettingsUI();

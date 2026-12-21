@@ -23,16 +23,17 @@ Quando o Claude quer editar um arquivo ou rodar um comando, aparece um cartão c
 
 Cada conversa trabalha numa pasta do computador. A pasta padrão é `ClaudeBridgeProjetos`, dentro da sua pasta pessoal. Você pode mudar em **Configurações**.
 
-## Usar pelo celular
+## Usar pelo celular (Android e iPhone)
 
-1. No computador, abra **Instalador → Celular**.
-2. Aponte a câmera do celular para o código QR.
-3. No Safari, toque em **Compartilhar → Adicionar à Tela de Início**.
-4. Para usar fora de casa, instale o **Tailscale** no computador e no celular, com a mesma conta.
+1. Instale o app **Tailscale** no celular e entre com a mesma conta do computador.
+2. No computador, abra **Instalador → Celular** e aponte a câmera do celular para o código QR.
+3. **Android:** no Chrome, toque em **⋮ → Instalar app**. **iPhone:** no Safari, toque em **Compartilhar → Adicionar à Tela de Início**.
 
-## Siri
+## Falar com o celular
 
-Crie o atalho **Claude** no app Atalhos, seguindo o passo a passo de **Instalador → Celular**. Depois diga **“E aí Siri, Claude”** e fale o que quer programar.
+- **Android:** diga **“Ok Google, abrir Claude Bridge”**. O app abre já ouvindo; é só falar o que você quer. Segurando o dedo no ícone aparecem os atalhos **Falar com o Claude** e **Nova conversa**.
+- **iPhone:** crie o atalho **Claude** no app Atalhos (passo a passo em **Instalador → Celular**) e diga **“E aí Siri, Claude”**.
+- Para o app não começar ouvindo ao abrir, desligue a opção em **Configurações**.
 
 ## Compartilhar com outras pessoas
 
