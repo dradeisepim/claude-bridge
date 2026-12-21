@@ -7,7 +7,6 @@ import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
 import android.media.ToneGenerator;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -19,7 +18,6 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import java.net.URLEncoder;
 import java.util.ArrayList;
 
 /** Tela rapida depois do "Ok Claudio": ouve o pedido e abre o Claude Bridge do computador ja com ele. */
@@ -70,15 +68,16 @@ public class ListenActivity extends Activity implements RecognitionListener {
         sr.startListening(i);
     }
 
-    /** Abre o Claude Bridge (app instalado pelo Chrome ou navegador) ja com o pedido; sem pedido, abre ja ouvindo. */
+    /** Abre o Claude Bridge DENTRO do app ja com o pedido; sem pedido, abre ja ouvindo. */
     private void openBridge(String text) {
         if (done) return; done = true;
-        String link = Config.link(this);
-        String url;
-        try { url = text == null || text.isEmpty() ? Config.withParam(link, "voz", "1") : Config.withParam(link, "texto", URLEncoder.encode(text, "UTF-8").replace("+", "%20")); }
-        catch (Exception e) { url = link; }
-        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception ignored) {}
-        finishAndResume();
+        if (sr != null) { try { sr.destroy(); } catch (Exception ignored) {} sr = null; }
+        Intent i = new Intent(this, ChatActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(ChatActivity.EXTRA_DA_VOZ, true);
+        if (text == null || text.isEmpty()) i.putExtra(ChatActivity.EXTRA_VOZ, true); else i.putExtra(ChatActivity.EXTRA_TEXTO, text);
+        try { startActivity(i); finish(); } // a escuta volta quando o app sair da tela
+        catch (Exception e) { finishAndResume(); }
     }
 
     private void finishAndResume() {

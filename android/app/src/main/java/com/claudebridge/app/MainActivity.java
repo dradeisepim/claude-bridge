@@ -77,7 +77,7 @@ public class MainActivity extends Activity {
 
         c.addView(section("3. Usar"));
         Button test = button("🎙️  Testar agora (sem dizer a frase)"); test.setOnClickListener(v -> startActivity(new Intent(this, ListenActivity.class))); c.addView(test);
-        Button open = button("Abrir o Claude Bridge"); open.setOnClickListener(v -> { if (Config.valid(Config.link(this))) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Config.link(this)))); else toast("Cole o link do computador primeiro."); }); c.addView(open);
+        Button open = button("Abrir o Claude Bridge"); open.setOnClickListener(v -> { if (Config.valid(Config.link(this))) { startActivity(new Intent(this, ChatActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)); finish(); } else toast("Cole o link do computador primeiro."); }); c.addView(open);
         c.addView(text("Dicas: fale a frase com calma, como um nome: “Ok, Cláudio”. Funciona com a tela apagada; o aviso “Claude Bridge está ouvindo” fica na barra de notificações enquanto a escuta estiver ligada. A escuta acontece só dentro do celular, sem internet: nenhum som é enviado até você dizer a frase. Depois de reiniciar o celular, abra este app uma vez.", 13, 0xFF9B9B9B, false));
 
         setContentView(sv);
@@ -99,7 +99,10 @@ public class MainActivity extends Activity {
     private boolean saveLink(String v) {
         v = v == null ? "" : v.trim();
         if (!Config.valid(v)) { toast("Esse link não parece certo. Ele começa com https:// e tem #t= no meio."); return false; }
-        Config.setLink(this, v); toast("Link salvo ✓"); refresh(); return true;
+        boolean first = !Config.valid(Config.link(this));
+        Config.setLink(this, v); toast("Link salvo ✓"); refresh();
+        if (first) { startActivity(new Intent(this, ChatActivity.class)); } // primeira configuracao: ja abre o Claude Bridge
+        return true;
     }
     private void paste() {
         ClipboardManager cm = getSystemService(ClipboardManager.class);

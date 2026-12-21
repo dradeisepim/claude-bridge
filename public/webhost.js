@@ -57,10 +57,23 @@
   }
   function toServer(obj) { const s = JSON.stringify(obj); if (ws && ws.readyState === 1) ws.send(s); else outbox.push(s); }
 
+  // ---- voz dentro do app Android (ponte CBAndroid: reconhecimento e voz do proprio celular) ----
+  const NATIVE = window.CBAndroid || null;
+  let nativeListening = false;
+  window.__cbNative = (e) => {
+    const inp = document.getElementById('input');
+    if (e.type === 'listening') { nativeListening = true; if (inp) inp.placeholder = 'Ouvindo… pode falar'; emit({ type: 'speech_level', level: 10, speaking: false }); }
+    else if (e.type === 'partial') { emit({ type: 'speech_level', level: 60, speaking: true }); if (inp) inp.placeholder = e.text || 'Ouvindo…'; }
+    else if (e.type === 'final') { nativeListening = false; emit({ type: 'speech_final', text: (e.text || '').trim() }); }
+    else if (e.type === 'error') { nativeListening = false; emit({ type: 'speech_error', message: e.message || 'Erro no ditado.' }); }
+    else if (e.type === 'speak_done') emit({ type: 'speak_done' });
+  };
+
   // ---- voz (no proprio navegador) ----
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   let rec = null, finalText = '';
   function speechStart() {
+    if (NATIVE) { NATIVE.startSpeech(); return; }
     if (!SR) { emit({ type: 'speech_error', message: 'Este navegador não faz ditado. Use o microfone do teclado do celular (ao lado da barra de espaço) ou o Chrome/Safari.' }); return; }
     finalText = '';
     // continuo: nao para na primeira pausa; so termina depois de 3 s sem nenhuma palavra nova
@@ -91,8 +104,9 @@
     rec.onend = () => { if (rec) { rec = null; emit({ type: 'speech_final', text: finalText.trim() }); } };
     try { rec.start(); } catch (e) { rec = null; emit({ type: 'speech_error', message: 'Não consegui ligar o microfone: ' + e.message }); }
   }
-  function speechStop() { if (rec) try { rec.stop(); } catch {} }
+  function speechStop() { if (NATIVE) { NATIVE.stopSpeech(); return; } if (rec) try { rec.stop(); } catch {} }
   function speak(text) {
+    if (NATIVE) { NATIVE.speak(String(text || '')); return; }
     if (!window.speechSynthesis) return;
     speechSynthesis.cancel();
     const chunks = String(text || '').match(/[^.!?\n]{1,220}[.!?\n]*|.{1,220}/g) || [];
@@ -110,7 +124,7 @@
     speechStart: () => (speechStart(), true),
     speechStop: () => (speechStop(), true),
     speak: (m) => (speak(m.text), true),
-    stopSpeaking: () => (window.speechSynthesis && speechSynthesis.cancel(), true),
+    stopSpeaking: () => (NATIVE ? NATIVE.stopSpeaking() : window.speechSynthesis && speechSynthesis.cancel(), true),
     alert: () => { try { bell.currentTime = 0; bell.play().catch(() => {}); } catch {} if (navigator.vibrate) navigator.vibrate(200); return true; },
     openSettings: () => false
   };
@@ -118,6 +132,7 @@
   window.chrome = window.chrome || {};
   window.chrome.webview = {
     isWeb: true,
+    isAndroidApp: !!NATIVE,
     postMessage(m) {
       if (local[m.cmd]) { const r = local[m.cmd](m); return reply(m.rid, r); }
       toServer(m);
@@ -127,20 +142,25 @@
   window.cbToken = () => token;
 
   // atalho da Siri / link rapido: #texto=...  (envia numa conversa nova)  ·  #voz=1 (abre ja ouvindo)
-  window.addEventListener('load', () => {
-    connect();
-    if (quick.abrir) setTimeout(() => { try { openInstaller(quick.abrir === 'celular' ? 'phone' : 'share'); } catch {} }, 1200);
-    if (!quick.texto && !quick.voz && !quick.novo) return;
+  // Pedido rapido: abre uma conversa nova e manda o texto (ou comeca a ouvir). Tambem usado pelo app Android (cbQuick).
+  function runQuick(q) {
+    if (!q.texto && !q.voz && !q.novo) return;
     const t0 = Date.now();
     const wait = setInterval(() => {
       let ready = false; try { ready = !!(state.init && state.init.ok && state.current); } catch {}
-      if (!ready && Date.now() - t0 < 15000) return;
+      if (!ready && Date.now() - t0 < 30000) return;
       clearInterval(wait);
-      if (!ready) return;
+      if (!ready) { try { toast('Não consegui ligar ao computador para mandar o pedido. Confira o Tailscale e tente de novo.', true); } catch {} return; }
       newConversation();
-      if (quick.texto) sendMessage(quick.texto);
-      else if (quick.voz) toggleMic();
+      if (q.texto) sendMessage(q.texto);
+      else if (q.voz) toggleMic();
     }, 200);
+  }
+  window.cbQuick = (texto, voz) => runQuick({ texto: texto || null, voz: !!voz });
+  window.addEventListener('load', () => {
+    connect();
+    if (quick.abrir) setTimeout(() => { try { openInstaller(quick.abrir === 'celular' ? 'phone' : 'share'); } catch {} }, 1200);
+    runQuick(quick);
   });
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

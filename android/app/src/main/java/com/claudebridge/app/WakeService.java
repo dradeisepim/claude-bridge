@@ -33,7 +33,7 @@ import java.util.Set;
  */
 public class WakeService extends Service implements RecognitionListener {
     static final String TAG = "ClaudeWake";
-    static final String ACTION_STOP = "stop", ACTION_RESUME = "resume";
+    static final String ACTION_STOP = "stop", ACTION_RESUME = "resume", ACTION_PAUSE = "pause";
     static final String CHANNEL = "escuta";
     static volatile boolean running = false;
     static volatile String status = "Desligado";
@@ -66,6 +66,7 @@ public class WakeService extends Service implements RecognitionListener {
         String a = intent != null ? intent.getAction() : null;
         if (ACTION_STOP.equals(a)) { Config.setEnabled(this, false); stopSelf(); return START_NOT_STICKY; }
         if (ACTION_RESUME.equals(a)) { resume(); return START_STICKY; }
+        if (ACTION_PAUSE.equals(a)) { pause(); return START_STICKY; }
         Notification n = notification("Carregando o reconhecimento de voz…");
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
         else startForeground(1, n);
@@ -147,8 +148,20 @@ public class WakeService extends Service implements RecognitionListener {
         main.postDelayed(autoResume, 60000); // seguranca: volta a ouvir mesmo se algo falhar
     }
 
-    private void resume() {
+    /** O app esta aberto na tela: solta o microfone (para o ditado) e para de esperar a frase. */
+    private void pause() {
         main.removeCallbacks(autoResume);
+        main.removeCallbacksAndMessages(null);
+        waking = true;
+        SpeechService s = speech; speech = null;
+        if (s != null) { s.stop(); s.shutdown(); }
+        status = "Pausado enquanto o Claude Bridge está aberto";
+        update(status);
+        main.postDelayed(autoResume, 30 * 60000); // seguranca: volta sozinho depois de 30 min
+    }
+
+    private void resume() {
+        main.removeCallbacksAndMessages(null);
         if (model != null) main.postDelayed(this::startListening, 1500); // espera o outro reconhecimento soltar o microfone
     }
 

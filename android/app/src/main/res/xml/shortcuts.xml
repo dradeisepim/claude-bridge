@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="config" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/atalho_config" android:shortcutLongLabel="@string/atalho_config">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="com.claudebridge.app" android:targetClass="com.claudebridge.app.MainActivity" />
+    </shortcut>
+</shortcuts>
