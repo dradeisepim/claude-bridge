@@ -86,19 +86,32 @@ public class ListenActivity extends Activity implements RecognitionListener {
         finish();
     }
 
-    @Override public void onResults(Bundle r) {
-        ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        String t = l != null && !l.isEmpty() ? l.get(0) : "";
-        if (t.isEmpty()) { noSpeech(); return; }
+    // Alguns celulares mostram o texto enquanto a pessoa fala, mas no fim devolvem resultado vazio (ou erro
+    // "nada reconhecido"). Por isso guardamos o ultimo texto parcial e usamos ele quando o final vier vazio.
+    private String lastPartial = "";
+    private boolean sending = false;
+
+    private void send(String t) {
+        if (sending || done) return;
+        sending = true;
         title.setText("Enviando…"); heard.setText("“" + t + "”");
         h.postDelayed(() -> openBridge(t), 500);
     }
+
+    @Override public void onResults(Bundle r) {
+        ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        String t = l != null && !l.isEmpty() && l.get(0) != null ? l.get(0).trim() : "";
+        if (t.isEmpty()) t = lastPartial;
+        if (t.isEmpty()) { noSpeech(); return; }
+        send(t);
+    }
     @Override public void onPartialResults(Bundle r) {
         ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        if (l != null && !l.isEmpty() && !l.get(0).isEmpty()) heard.setText(l.get(0));
+        if (l != null && !l.isEmpty() && l.get(0) != null && !l.get(0).trim().isEmpty()) { lastPartial = l.get(0).trim(); heard.setText(lastPartial); }
     }
     @Override public void onError(int e) {
-        if (done) return;
+        if (done || sending) return;
+        if (!lastPartial.isEmpty()) { send(lastPartial); return; } // ouviu algo: manda o que ouviu
         if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) noSpeech();
         else openBridge(null); // reconhecimento indisponivel: abre o Claude Bridge ja ouvindo
     }

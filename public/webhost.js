@@ -71,11 +71,11 @@
 
   // ---- voz (no proprio navegador) ----
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let rec = null, finalText = '';
+  let rec = null, finalText = '', lastInterim = '';
   function speechStart() {
     if (NATIVE) { NATIVE.startSpeech(); return; }
     if (!SR) { emit({ type: 'speech_error', message: 'Este navegador não faz ditado. Use o microfone do teclado do celular (ao lado da barra de espaço) ou o Chrome/Safari.' }); return; }
-    finalText = '';
+    finalText = ''; lastInterim = '';
     // continuo: nao para na primeira pausa; so termina depois de 3 s sem nenhuma palavra nova
     rec = new SR(); rec.lang = 'pt-BR'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
     let quietTimer = null;
@@ -84,8 +84,9 @@
     rec.onresult = (e) => {
       armQuiet();
       let interim = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) { if (e.results[i].isFinal) finalText += (finalText ? ' ' : '') + e.results[i][0].transcript.trim(); else interim += e.results[i][0].transcript; }
+      for (let i = e.resultIndex; i < e.results.length; i++) { if (e.results[i].isFinal) { finalText += (finalText ? ' ' : '') + e.results[i][0].transcript.trim(); lastInterim = ''; } else interim += e.results[i][0].transcript; }
       emit({ type: 'speech_level', level: 60, speaking: true });
+      if (interim.trim()) lastInterim = interim.trim();
       const inp = document.getElementById('input'); if (inp) inp.placeholder = (finalText + interim) || 'Ouvindo…';
     };
     rec.onerror = (e) => {
@@ -97,11 +98,14 @@
         return;
       }
       autoVoice = false;
+      const heardSoFar = (finalText.trim() + ' ' + lastInterim).trim();
+      if (heardSoFar && e.error !== 'not-allowed' && e.error !== 'service-not-allowed') { rec = null; emit({ type: 'speech_final', text: heardSoFar }); return; } // ja ouviu algo: manda
       const msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'O navegador bloqueou o microfone. Permita o microfone para este site nas configurações.' : e.error === 'no-speech' ? 'Não captei sua voz. Tente de novo mais perto do microfone.' : 'Erro no ditado: ' + e.error;
       rec = null; emit({ type: 'speech_error', message: msg });
     };
     rec.onstart = () => { autoVoice = false; };
-    rec.onend = () => { if (rec) { rec = null; emit({ type: 'speech_final', text: finalText.trim() }); } };
+    // alguns celulares encerram sem confirmar o ultimo trecho: entao vale o que ja apareceu na tela
+    rec.onend = () => { if (rec) { rec = null; const t = (finalText.trim() + ' ' + lastInterim).trim(); emit({ type: 'speech_final', text: t }); } };
     try { rec.start(); } catch (e) { rec = null; emit({ type: 'speech_error', message: 'Não consegui ligar o microfone: ' + e.message }); }
   }
   function speechStop() { if (NATIVE) { NATIVE.stopSpeech(); return; } if (rec) try { rec.stop(); } catch {} }

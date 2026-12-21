@@ -149,18 +149,26 @@ public class ChatActivity extends Activity {
         pauseWake();
         stopSpeech();
         sr = SpeechRecognizer.createSpeechRecognizer(this);
+        final String[] lastPartial = {""};
+        final boolean[] finished = {false};
         sr.setRecognitionListener(new RecognitionListener() {
+            // Alguns celulares mostram o texto enquanto a pessoa fala, mas no fim devolvem vazio ou "nada reconhecido":
+            // nesse caso vale o ultimo texto parcial que ja apareceu na tela.
             @Override public void onResults(Bundle r) {
+                if (finished[0]) return; finished[0] = true;
                 ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                destroySr(); toPage("final", "text", l != null && !l.isEmpty() ? l.get(0) : "");
+                String t = l != null && !l.isEmpty() && l.get(0) != null ? l.get(0).trim() : "";
+                destroySr(); toPage("final", "text", t.isEmpty() ? lastPartial[0] : t);
             }
             @Override public void onPartialResults(Bundle r) {
                 ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                if (l != null && !l.isEmpty()) toPage("partial", "text", l.get(0));
+                if (l != null && !l.isEmpty() && l.get(0) != null && !l.get(0).trim().isEmpty()) { lastPartial[0] = l.get(0).trim(); toPage("partial", "text", lastPartial[0]); }
             }
             @Override public void onError(int e) {
+                if (finished[0]) return; finished[0] = true;
                 destroySr();
-                if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) toPage("final", "text", "");
+                if (!lastPartial[0].isEmpty()) toPage("final", "text", lastPartial[0]);
+                else if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) toPage("final", "text", "");
                 else toPage("error", "message", "Erro no ditado (código " + e + "). Tente de novo.");
             }
             @Override public void onReadyForSpeech(Bundle p) { toPage("listening", null, null); }
