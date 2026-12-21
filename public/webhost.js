@@ -63,10 +63,15 @@
   function speechStart() {
     if (!SR) { emit({ type: 'speech_error', message: 'Este navegador não faz ditado. Use o microfone do teclado do celular (ao lado da barra de espaço) ou o Chrome/Safari.' }); return; }
     finalText = '';
-    rec = new SR(); rec.lang = 'pt-BR'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+    // continuo: nao para na primeira pausa; so termina depois de 3 s sem nenhuma palavra nova
+    rec = new SR(); rec.lang = 'pt-BR'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
+    let quietTimer = null;
+    const armQuiet = () => { clearTimeout(quietTimer); quietTimer = setTimeout(() => { try { rec && rec.stop(); } catch {} }, 3000); };
+    armQuiet(); clearTimeout(quietTimer); quietTimer = setTimeout(() => { try { rec && rec.stop(); } catch {} }, 10000); // 10 s para comecar a falar
     rec.onresult = (e) => {
+      armQuiet();
       let interim = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) { if (e.results[i].isFinal) finalText += e.results[i][0].transcript; else interim += e.results[i][0].transcript; }
+      for (let i = e.resultIndex; i < e.results.length; i++) { if (e.results[i].isFinal) finalText += (finalText ? ' ' : '') + e.results[i][0].transcript.trim(); else interim += e.results[i][0].transcript; }
       emit({ type: 'speech_level', level: 60, speaking: true });
       const inp = document.getElementById('input'); if (inp) inp.placeholder = (finalText + interim) || 'Ouvindo…';
     };
