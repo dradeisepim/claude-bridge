@@ -1,0 +1,176 @@
+package com.claudebridge.app;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.vosk.Model;
+import org.vosk.Recognizer;
+import org.vosk.android.RecognitionListener;
+import org.vosk.android.SpeechService;
+import org.vosk.android.StorageService;
+
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
+
+/**
+ * Fica ouvindo "Ok Claudio" / "Oi Claudio" / "Ola Claudio" o tempo todo, DENTRO do celular (Vosk, sem internet,
+ * sem Google). Nenhum audio sai do aparelho enquanto espera a frase. Ao ouvir, abre a tela de pedido (ListenActivity).
+ */
+public class WakeService extends Service implements RecognitionListener {
+    static final String TAG = "ClaudeWake";
+    static final String ACTION_STOP = "stop", ACTION_RESUME = "resume";
+    static final String CHANNEL = "escuta";
+    static volatile boolean running = false;
+    static volatile String status = "Desligado";
+    static volatile String lastHeard = "";
+
+    // palavras que o modelo conhece; as "comuns" absorvem a fala do dia a dia e evitam ativacoes falsas
+    static final String[] WAKE1 = {"ok", "oi", "olá"};
+    static final String[] WAKE2 = {"cláudio", "cláudia"};
+    static final String DECOY = "a o e é de do da que um uma para não sim por mais mas foi ao ele ela eu você tudo bem bom boa dia noite tarde está tá isso esse essa aqui ali lá agora depois antes hoje amanhã ontem obrigado obrigada entendi certo pode deixar faço fazer vou vai vamos olha olhe ou chegou cedo quero preciso pronto então também muito pouco nada gente porque mercado pão ótimo bonito";
+    static final double MIN_CONF = 0.5;
+
+    private Model model;
+    private SpeechService speech;
+    private PowerManager.WakeLock wakeLock;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Set<String> w1 = new HashSet<>(Arrays.asList(WAKE1)), w2 = new HashSet<>(Arrays.asList(WAKE2));
+    private final Runnable autoResume = this::resume;
+
+    @Override public IBinder onBind(Intent i) { return null; }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        NotificationChannel ch = new NotificationChannel(CHANNEL, "Escuta do “Ok Cláudio”", NotificationManager.IMPORTANCE_LOW);
+        ch.setShowBadge(false);
+        nm.createNotificationChannel(ch);
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        String a = intent != null ? intent.getAction() : null;
+        if (ACTION_STOP.equals(a)) { Config.setEnabled(this, false); stopSelf(); return START_NOT_STICKY; }
+        if (ACTION_RESUME.equals(a)) { resume(); return START_STICKY; }
+        Notification n = notification("Carregando o reconhecimento de voz…");
+        if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+        else startForeground(1, n);
+        running = true;
+        if (wakeLock == null) {
+            wakeLock = ((PowerManager) getSystemService(Context.POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "claudebridge:escuta");
+            wakeLock.acquire();
+        }
+        if (model == null) loadModel(); else startListening();
+        return START_STICKY;
+    }
+
+    private void loadModel() {
+        status = "Preparando o reconhecimento de voz (só na primeira vez)…";
+        StorageService.unpack(this, "model-pt", "model",
+            (m) -> { model = m; startListening(); },
+            (e) -> { Log.e(TAG, "modelo", e); status = "Erro ao carregar o modelo de voz: " + e.getMessage(); update(status); });
+    }
+
+    private void startListening() {
+        try {
+            if (speech != null) { SpeechService s = speech; speech = null; s.stop(); s.shutdown(); }
+            JSONArray g = new JSONArray();
+            Set<String> all = new HashSet<>(Arrays.asList(DECOY.split(" ")));
+            all.addAll(w1); all.addAll(w2);
+            for (String w : all) g.put(w);
+            g.put("[unk]");
+            Recognizer rec = new Recognizer(model, 16000.0f, g.toString());
+            rec.setWords(true);
+            speech = new SpeechService(rec, 16000.0f);
+            speech.startListening(this);
+            waking = false;
+            status = "Ouvindo “Ok Cláudio”";
+            update("Diga “Ok Cláudio” ou “Oi Cláudio”");
+        } catch (Exception e) {
+            Log.e(TAG, "escuta", e);
+            status = "Erro no microfone: " + e.getMessage();
+            update(status);
+            main.postDelayed(this::startListening, 10000);
+        }
+    }
+
+    /** Regra testada: "cláudio/cláudia" com confianca >= 0.5, no inicio da fala ou logo apos "ok/oi/olá". */
+    boolean isWake(String hyp) {
+        try {
+            JSONObject o = new JSONObject(hyp);
+            lastHeard = o.optString("text", "");
+            JSONArray r = o.optJSONArray("result");
+            if (r == null) return false;
+            for (int i = 0; i < r.length(); i++) {
+                JSONObject w = r.getJSONObject(i);
+                if (!w2.contains(w.optString("word")) || w.optDouble("conf", 0) < MIN_CONF) continue;
+                if (i == 0) return true;
+                String prev = r.getJSONObject(i - 1).optString("word");
+                if (w1.contains(prev) || "[unk]".equals(prev)) return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    @Override public void onResult(String hyp) { if (!waking && isWake(hyp)) main.post(this::onWake); }
+    @Override public void onFinalResult(String hyp) { if (!waking && isWake(hyp)) main.post(this::onWake); }
+    @Override public void onPartialResult(String hyp) {}
+    @Override public void onError(Exception e) { Log.e(TAG, "erro", e); status = "Erro: " + e.getMessage(); main.postDelayed(this::startListening, 5000); }
+    @Override public void onTimeout() { startListening(); }
+
+    private boolean waking = false;
+    private void onWake() {
+        if (waking) return;
+        waking = true;
+        SpeechService s = speech; speech = null;
+        if (s != null) { s.stop(); s.shutdown(); } // solta o microfone para a tela de pedido
+        status = "Ativado! Pode falar…";
+        Intent i = new Intent(this, ListenActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        try { startActivity(i); }
+        catch (Exception e) { Log.e(TAG, "abrir tela", e); update("Toque aqui: falta permitir “Aparecer sobre outros apps”"); }
+        main.removeCallbacks(autoResume);
+        main.postDelayed(autoResume, 60000); // seguranca: volta a ouvir mesmo se algo falhar
+    }
+
+    private void resume() {
+        main.removeCallbacks(autoResume);
+        if (model != null) main.postDelayed(this::startListening, 1500); // espera o outro reconhecimento soltar o microfone
+    }
+
+    private Notification notification(String text) {
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, WakeService.class).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle("Claude Bridge está ouvindo")
+            .setContentText(text)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(new Notification.Action.Builder(null, "Desligar", stop).build())
+            .build();
+    }
+    private void update(String text) { getSystemService(NotificationManager.class).notify(1, notification(text)); }
+
+    @Override public void onDestroy() {
+        running = false; status = "Desligado";
+        main.removeCallbacksAndMessages(null);
+        if (speech != null) { speech.stop(); speech.shutdown(); speech = null; }
+        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        super.onDestroy();
+    }
+}

@@ -1,0 +1,117 @@
+package com.claudebridge.app;
+
+import android.app.Activity;
+import android.app.KeyguardManager;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.view.Gravity;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.net.URLEncoder;
+import java.util.ArrayList;
+
+/** Tela rapida depois do "Ok Claudio": ouve o pedido e abre o Claude Bridge do computador ja com ele. */
+public class ListenActivity extends Activity implements RecognitionListener {
+    private SpeechRecognizer sr;
+    private TextView title, heard;
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private boolean done = false;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        setShowWhenLocked(true);
+        setTurnScreenOn(true);
+        KeyguardManager km = getSystemService(KeyguardManager.class);
+        if (km != null) km.requestDismissKeyguard(this, null);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        int p = dp(24);
+        box.setPadding(p, p, p, p);
+        GradientDrawable bg = new GradientDrawable(); bg.setColor(0xFF2A2A2A); bg.setCornerRadius(dp(20));
+        box.setBackground(bg);
+        TextView logo = new TextView(this); logo.setText("✳"); logo.setTextSize(44); logo.setTextColor(0xFFD97757); logo.setGravity(Gravity.CENTER);
+        title = new TextView(this); title.setText("Pode falar…"); title.setTextSize(22); title.setTextColor(Color.WHITE); title.setGravity(Gravity.CENTER);
+        heard = new TextView(this); heard.setText("Diga o que você quer programar"); heard.setTextSize(16); heard.setTextColor(0xFFB0B0B0); heard.setGravity(Gravity.CENTER);
+        heard.setPadding(0, dp(12), 0, dp(16));
+        Button cancel = new Button(this); cancel.setText("Cancelar"); cancel.setOnClickListener(v -> finishAndResume());
+        box.addView(logo); box.addView(title); box.addView(heard); box.addView(cancel);
+        setContentView(box);
+        setFinishOnTouchOutside(false);
+
+        if (!Config.valid(Config.link(this))) { title.setText("Configure o app primeiro"); heard.setText("Abra o app Claude Bridge e cole o link do computador."); return; }
+        try { new ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80).startTone(ToneGenerator.TONE_PROP_BEEP2, 180); } catch (Exception ignored) {}
+        h.postDelayed(this::startRecognition, 350);
+    }
+
+    private void startRecognition() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { openBridge(null); return; }
+        sr = SpeechRecognizer.createSpeechRecognizer(this);
+        sr.setRecognitionListener(this);
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR");
+        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000);
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000);
+        sr.startListening(i);
+    }
+
+    /** Abre o Claude Bridge (app instalado pelo Chrome ou navegador) ja com o pedido; sem pedido, abre ja ouvindo. */
+    private void openBridge(String text) {
+        if (done) return; done = true;
+        String link = Config.link(this);
+        String url;
+        try { url = text == null || text.isEmpty() ? Config.withParam(link, "voz", "1") : Config.withParam(link, "texto", URLEncoder.encode(text, "UTF-8").replace("+", "%20")); }
+        catch (Exception e) { url = link; }
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception ignored) {}
+        finishAndResume();
+    }
+
+    private void finishAndResume() {
+        if (sr != null) { try { sr.destroy(); } catch (Exception ignored) {} sr = null; }
+        startService(new Intent(this, WakeService.class).setAction(WakeService.ACTION_RESUME));
+        finish();
+    }
+
+    @Override public void onResults(Bundle r) {
+        ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        String t = l != null && !l.isEmpty() ? l.get(0) : "";
+        if (t.isEmpty()) { noSpeech(); return; }
+        title.setText("Enviando…"); heard.setText("“" + t + "”");
+        h.postDelayed(() -> openBridge(t), 500);
+    }
+    @Override public void onPartialResults(Bundle r) {
+        ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        if (l != null && !l.isEmpty() && !l.get(0).isEmpty()) heard.setText(l.get(0));
+    }
+    @Override public void onError(int e) {
+        if (done) return;
+        if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) noSpeech();
+        else openBridge(null); // reconhecimento indisponivel: abre o Claude Bridge ja ouvindo
+    }
+    private void noSpeech() { title.setText("Não ouvi nada"); heard.setText("Diga “Ok Cláudio” de novo quando quiser."); h.postDelayed(this::finishAndResume, 1500); }
+
+    @Override public void onReadyForSpeech(Bundle p) { title.setText("Pode falar…"); }
+    @Override public void onBeginningOfSpeech() { title.setText("Ouvindo…"); }
+    @Override public void onRmsChanged(float v) {}
+    @Override public void onBufferReceived(byte[] b) {}
+    @Override public void onEndOfSpeech() { title.setText("Entendendo…"); }
+    @Override public void onEvent(int t, Bundle p) {}
+
+    @Override protected void onDestroy() { h.removeCallbacksAndMessages(null); if (sr != null) try { sr.destroy(); } catch (Exception ignored) {} super.onDestroy(); }
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+}

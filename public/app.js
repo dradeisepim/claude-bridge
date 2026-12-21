@@ -571,6 +571,7 @@ const INSTALL_CMDS = [
   { os: 'Mac e Linux', where: 'no Terminal', cmd: `curl -fsSL ${SITE_URL}install.sh | bash` }
 ];
 const isWeb = !!(host && host.isWeb);
+const ANDROID_APK = 'https://github.com/dradeisepim/claude-bridge/releases/latest/download/claude-bridge-android.apk';
 function copyRow(label, text) {
   const d = document.createElement('div'); d.className = 'inst-row';
   d.innerHTML = '<div class="inst-label"></div><div class="inst-line"><code></code><button class="btn">Copiar</button></div>';
@@ -628,9 +629,14 @@ async function renderPhone(body) {
       <li>Leia o código QR acima com a câmera e abra o link no <b>Chrome</b>.</li>
       <li>No Chrome, toque em <b>⋮</b> → <b>Instalar app</b> (ou <b>Adicionar à tela inicial</b>).</li>
       <li>Pronto: o ícone <b>Claude Bridge</b> aparece junto dos seus apps.</li></ol>
-    <p><b>Por voz:</b> diga <b>“Ok Google, abrir Claude Bridge”</b>. O app abre <b>já ouvindo</b>: fale o que quer (“crie um site de receitas”) e o Claude começa a programar no computador.</p>
-    <p class="muted small">Segurando o dedo no ícone aparecem os atalhos <b>Falar com o Claude</b> e <b>Nova conversa</b>; dá para arrastá-los para a tela inicial. Para o app não começar ouvindo, desligue em Configurações.</p>
-    <h3>🍎 iPhone</h3>
+    <h3>🎙️ “Ok Cláudio” — sempre ouvindo (Android)</h3>
+    <p>Com o app <b>Claude Bridge para Android</b>, o celular fica ouvindo o tempo todo. Diga <b>“Ok Cláudio”</b> (ou “Oi Cláudio”), fale o pedido, e ele abre aqui já mandando para o Claude. A escuta acontece só dentro do celular, sem internet e sem Google.</p>
+    <ol><li>No celular, baixe e instale: <a href="${ANDROID_APK}" target="_blank" rel="noopener">claude-bridge-android.apk</a> (o Android vai pedir para permitir “instalar apps desconhecidos” do navegador).</li>
+      <li>Abra este Claude Bridge <b>no celular</b> e toque no botão abaixo; o app fica configurado sozinho. Ou copie o “Link do celular” acima e cole no app.</li>
+      <li>No app, toque em cada permissão até todas ficarem com ✓ e em <b>Ligar a escuta</b>.</li></ol>
+    <div id="androidSetup"></div>
+    <p class="muted small">Sem o app: diga “Ok Google, abrir Claude Bridge” — ele abre já ouvindo. Segurando o dedo no ícone aparecem os atalhos <b>Falar com o Claude</b> e <b>Nova conversa</b>.</p>
+    <h3 style="margin-top:22px">🍎 iPhone</h3>
     <ol><li>Instale o app <b>Tailscale</b> (App Store) e entre com a mesma conta.</li><li>Abra o link no <b>Safari</b>.</li><li>Toque em <b>Compartilhar</b> (quadrado com a seta) → <b>Adicionar à Tela de Início</b>.</li></ol>
     <p><b>Por voz com a Siri</b> (“E aí Siri, Claude”): crie um atalho:</p>
     <ol><li>Abra o app <b>Atalhos</b> → <b>+</b> (novo atalho).</li>
@@ -640,6 +646,13 @@ async function renderPhone(body) {
       <li>Adicione a ação <b>Abrir URLs</b> (ela usa o Texto).</li>
       <li>Dê o nome <b>Claude</b> ao atalho.</li></ol>`);
   if (info.link) body.appendChild(copyRow('Endereço para o atalho (termina em <code>texto=</code>)', info.link + '&texto='));
+  const as = $('androidSetup');
+  if (as && info.link) {
+    const a = document.createElement('a'); a.className = 'btn'; a.style.display = 'inline-block'; a.style.margin = '6px 0 4px';
+    a.href = 'claudebridge://setup?u=' + encodeURIComponent(info.link); a.textContent = '🎙️ Ativar “Ok Cláudio” neste celular';
+    if (!/Android/i.test(navigator.userAgent)) { a.removeAttribute('href'); a.style.opacity = '.5'; a.title = 'Toque neste botão abrindo o Claude Bridge no celular Android'; }
+    as.appendChild(a);
+  }
   body.insertAdjacentHTML('beforeend', `<p class="muted small">Depois diga <b>“E aí Siri, Claude”</b>, fale o que quer, e o Claude começa a trabalhar no computador.</p>
     <h3>🔒 Por que o Tailscale?</h3>
     <p class="muted small">Ele cria uma ligação particular e criptografada entre o celular e o computador, para você programar da rua sem abrir o computador para a internet. Também libera o microfone no navegador. ${info.tailscale ? '✅ Já está ligado neste computador.' : '⏳ Ainda não está ligado neste computador.'}</p>
