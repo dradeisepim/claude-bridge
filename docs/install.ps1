@@ -71,8 +71,12 @@ try {
   $icon = Join-Path $AppDir 'node_modules\claude-bridge\public\icon.ico'
   $sh = New-Object -ComObject WScript.Shell
   $desk = [Environment]::GetFolderPath('Desktop')
-  $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Claude Bridge.lnk'
-  foreach ($p in (Join-Path $desk 'Claude Bridge.lnk'), $menu) {
+  # Se o app do Windows (ClaudeBridge.exe) ja estiver instalado, o atalho "Claude Bridge" continua sendo dele;
+  # a versao web ganha um atalho separado, para nunca trocar o app por uma janela do navegador.
+  $lnkName = 'Claude Bridge.lnk'
+  if (Test-Path (Join-Path $env:ProgramFiles 'ClaudeBridge\Client\ClaudeBridge.exe')) { $lnkName = 'Claude Bridge (navegador).lnk' }
+  $menu = Join-Path ([Environment]::GetFolderPath('Programs')) $lnkName
+  foreach ($p in (Join-Path $desk $lnkName), $menu) {
     $l = $sh.CreateShortcut($p); $l.TargetPath = "$env:WINDIR\System32\wscript.exe"; $l.Arguments = "`"$vbs`""
     $l.WorkingDirectory = $Root; $l.Description = 'Claude Bridge - chat para o Claude Code'
     if (Test-Path $icon) { $l.IconLocation = $icon }

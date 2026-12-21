@@ -4,6 +4,15 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 import readline from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+
+// Pasta unica das conversas: o Claude Code sempre roda nela, entao todo o historico fica junto.
+// Os arquivos de cada projeto vao para uma pasta propria dentro da pasta de projetos.
+const IS_WIN = process.platform === 'win32';
+const CONV_HOME = process.env.CLAUDE_BRIDGE_CONVERSAS || (IS_WIN ? path.join(path.parse(process.env.SystemRoot || 'C:\\').root, 'Conversas com Claude') : path.join(os.homedir(), 'Conversas com Claude'));
+const PROJ_HOME = process.env.CLAUDE_BRIDGE_PROJETOS || (IS_WIN ? path.join(path.parse(process.env.SystemRoot || 'C:\\').root, 'ClaudeBridgeProjetos') : path.join(os.homedir(), 'ClaudeBridgeProjetos'));
+for (const d of [CONV_HOME, PROJ_HOME]) { try { fs.mkdirSync(d, { recursive: true }); } catch {} }
 
 const send = (o) => { try { process.stdout.write(JSON.stringify(o) + '\n'); } catch (e) { log('send fail ' + e); } };
 const log = (s) => { try { process.stderr.write('[agent ' + new Date().toISOString() + '] ' + s + '\n'); } catch {} };
@@ -13,8 +22,16 @@ const SYSTEM_APPEND = [
   'aberta no navegador deste computador ou no celular dele (talvez longe do computador). Voce roda neste computador.',
   'Responda em portugues do Brasil, salvo pedido em contrario. Use Markdown. O usuario nao ve o terminal:',
   'ao executar comandos ou editar arquivos, resuma o que foi feito e informe os caminhos completos dos arquivos.',
-  'Quando precisar de uma decisao do usuario, pergunte em texto normal na sua resposta.'
+  'Quando precisar de uma decisao do usuario, pergunte em texto normal na sua resposta.',
+  'REGRA DE PASTAS (obrigatoria): voce roda na pasta "' + CONV_HOME + '", que e reservada para guardar as conversas.',
+  'Nunca crie nem salve arquivos de projeto nela. Todo arquivo que voce criar vai para uma pasta propria do projeto,',
+  'dentro de "' + PROJ_HOME + '", com um nome que descreva o projeto (ex.: um mod de Minecraft sobre uma garrafa d\'agua vai em',
+  '"' + path.join(PROJ_HOME, 'garrafa-dagua') + '"). Continue usando a mesma pasta nas mensagens seguintes do mesmo projeto.',
+  'Se o usuario indicar outra pasta, use a que ele indicar. Informe sempre o caminho completo da pasta do projeto.'
 ].join(' ');
+
+// Pasta em que o Claude Code roda: sempre a pasta das conversas (se nao der para cria-la, a antiga da conversa).
+const effectiveCwd = (msg) => fs.existsSync(CONV_HOME) ? CONV_HOME : (msg.cwd && fs.existsSync(msg.cwd) ? msg.cwd : process.cwd());
 
 class InputQueue {
   constructor() { this.items = []; this.waiters = []; this.done = false; }
@@ -49,11 +66,13 @@ function closeSession(reason) {
 
 function startSession(msg) {
   const convId = msg.convId;
-  const cwd = msg.cwd && fs.existsSync(msg.cwd) ? msg.cwd : process.cwd();
+  const cwd = effectiveCwd(msg);
+  const extraDirs = [...new Set([PROJ_HOME, msg.cwd].filter((d) => d && d !== cwd && fs.existsSync(d)))];
   const queue = new InputQueue();
   const s = { convId, queue, pending: new Map(), allowAlways: new Set(), cwd, mode: msg.permissionMode || 'default', busy: false, sessionId: msg.sessionId || null };
   const options = {
     cwd,
+    additionalDirectories: extraDirs,
     includePartialMessages: true,
     permissionMode: s.mode,
     settingSources: ['user', 'project', 'local'],
@@ -156,7 +175,7 @@ function handleMessage(s, m) {
 }
 
 function userMessage(msg) {
-  const needNew = !cur || cur.convId !== msg.convId || (msg.cwd && cur.cwd !== msg.cwd) || (msg.permissionMode && cur.mode !== msg.permissionMode && cur.busy);
+  const needNew = !cur || cur.convId !== msg.convId || cur.cwd !== effectiveCwd(msg) || (msg.permissionMode && cur.mode !== msg.permissionMode && cur.busy);
   if (cur && cur.convId === msg.convId && msg.permissionMode && cur.mode !== msg.permissionMode && !cur.busy) {
     cur.mode = msg.permissionMode;
     cur.q.setPermissionMode(msg.permissionMode).catch((e) => log('setPermissionMode: ' + e));

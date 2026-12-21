@@ -17,9 +17,26 @@ const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 export const SITE_URL = 'https://dradeisepim.github.io/claude-bridge/';
 
 export const DATA = process.env.CLAUDE_BRIDGE_HOME || path.join(os.homedir(), '.claude-bridge');
-const CONV = path.join(DATA, 'conversas');
+// Todas as conversas ficam numa pasta unica, compartilhada com o app do Windows.
+const IS_WIN = process.platform === 'win32';
+const DRIVE = path.parse(process.env.SystemRoot || 'C:\\').root;
+export const CONV = process.env.CLAUDE_BRIDGE_CONVERSAS || (IS_WIN ? path.join(DRIVE, 'Conversas com Claude') : path.join(os.homedir(), 'Conversas com Claude'));
+const PROJ_HOME = process.env.CLAUDE_BRIDGE_PROJETOS || (IS_WIN ? path.join(DRIVE, 'ClaudeBridgeProjetos') : path.join(os.homedir(), 'ClaudeBridgeProjetos'));
 const LOGS = path.join(DATA, 'logs');
 for (const d of [DATA, CONV, LOGS]) fs.mkdirSync(d, { recursive: true });
+// Traz para a pasta unica as conversas que estavam nos lugares antigos (copia; nada e apagado).
+for (const old of [path.join(DATA, 'conversas'), IS_WIN && process.env.APPDATA && path.join(process.env.APPDATA, 'ClaudeBridge', 'conversas')]) {
+  if (!old || path.resolve(old) === path.resolve(CONV) || !fs.existsSync(old) || fs.existsSync(path.join(old, '.migrado'))) continue;
+  for (const f of fs.readdirSync(old).filter((x) => x.endsWith('.json'))) {
+    const dst = path.join(CONV, f);
+    try {
+      if (!fs.existsSync(dst)) { fs.copyFileSync(path.join(old, f), dst); continue; }
+      const a = JSON.parse(fs.readFileSync(path.join(old, f), 'utf8')), b = JSON.parse(fs.readFileSync(dst, 'utf8'));
+      if (String(a.updatedAt || '') > String(b.updatedAt || '')) fs.copyFileSync(path.join(old, f), dst);
+    } catch {}
+  }
+  try { fs.writeFileSync(path.join(old, '.migrado'), 'Conversas copiadas para ' + CONV + '\n'); } catch {}
+}
 const logFile = path.join(LOGS, 'servidor.log');
 export function log(s) {
   const line = '[' + new Date().toISOString() + '] ' + s + '\n';
@@ -34,7 +51,8 @@ export function loadConfig() {
   try { c = JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')); } catch {}
   let changed = false;
   if (!c.token || c.token.length < 20) { c.token = crypto.randomBytes(18).toString('base64url'); changed = true; }
-  if (!c.workspace) { c.workspace = path.join(os.homedir(), 'ClaudeBridgeProjetos'); changed = true; }
+  if (!c.workspace || (!c.pastasUnificadas && c.workspace === path.join(os.homedir(), 'ClaudeBridgeProjetos'))) { c.workspace = PROJ_HOME; changed = true; }
+  if (!c.pastasUnificadas) { c.pastasUnificadas = true; changed = true; }
   if (!c.port) { c.port = 8765; changed = true; }
   if (changed) saveConfig(c);
   try { fs.mkdirSync(c.workspace, { recursive: true }); } catch {}
