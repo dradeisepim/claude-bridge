@@ -10,7 +10,12 @@ final class Config {
 
     static String link(Context c) { return p(c).getString("link", ""); }
     static void setLink(Context c, String v) { p(c).edit().putString("link", v == null ? "" : v.trim()).apply(); }
-    static boolean enabled(Context c) { return p(c).getBoolean("enabled", false); }
+    static boolean enabled(Context c) {
+        SharedPreferences s = p(c);
+        // a partir desta versao a escuta fica sempre ligada: liga uma vez, mesmo que antes estivesse desligada
+        if (!s.getBoolean("sempreLigado", false)) { s.edit().putBoolean("sempreLigado", true).putBoolean("enabled", true).apply(); return true; }
+        return s.getBoolean("enabled", true);
+    }
     static void setEnabled(Context c, boolean v) { p(c).edit().putBoolean("enabled", v).apply(); }
 
     /** Aceita o link inteiro (https://...#t=CODIGO) mostrado no computador. */

@@ -71,25 +71,48 @@
 
   // ---- voz (no proprio navegador) ----
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let rec = null, finalText = '', lastInterim = '';
+  let rec = null, finalText = '', lastInterim = '', stopping = false, quietTimer = null;
+  // junta dois trechos sem repetir: o Chrome do Android as vezes devolve o texto inteiro de novo em cada trecho
+  function mergeSpeech(acc, t) {
+    acc = (acc || '').trim(); t = (t || '').trim();
+    if (!t) return acc; if (!acc) return t;
+    const a = acc.toLowerCase(), b = t.toLowerCase();
+    if (b.startsWith(a)) return t;      // trecho novo ja contem tudo o que veio antes
+    if (a.endsWith(b) || a.includes(b)) return acc; // trecho repetido
+    return acc + ' ' + t;
+  }
+  // texto de TODOS os trechos da sessao atual (nao so a partir de resultIndex: no Android trechos antigos sumiam)
+  function sessionText(results) {
+    let s = '';
+    for (let i = 0; i < results.length; i++) s = mergeSpeech(s, results[i][0].transcript);
+    return s;
+  }
   function speechStart() {
     if (NATIVE) { NATIVE.startSpeech(); return; }
     if (!SR) { emit({ type: 'speech_error', message: 'Este navegador não faz ditado. Use o microfone do teclado do celular (ao lado da barra de espaço) ou o Chrome/Safari.' }); return; }
-    finalText = ''; lastInterim = '';
-    // continuo: nao para na primeira pausa; so termina depois de 3 s sem nenhuma palavra nova
-    rec = new SR(); rec.lang = 'pt-BR'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
-    let quietTimer = null;
-    const armQuiet = () => { clearTimeout(quietTimer); quietTimer = setTimeout(() => { try { rec && rec.stop(); } catch {} }, 3000); };
-    armQuiet(); clearTimeout(quietTimer); quietTimer = setTimeout(() => { try { rec && rec.stop(); } catch {} }, 10000); // 10 s para comecar a falar
-    rec.onresult = (e) => {
-      armQuiet();
-      let interim = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) { if (e.results[i].isFinal) { finalText += (finalText ? ' ' : '') + e.results[i][0].transcript.trim(); lastInterim = ''; } else interim += e.results[i][0].transcript; }
+    finalText = ''; lastInterim = ''; stopping = false;
+    startRecSession(10000); // 10 s para comecar a falar
+  }
+  // finalText = o que ja foi ouvido em sessoes anteriores; lastInterim = o que a sessao atual ouviu ate agora.
+  // O Chrome do celular encerra a escuta sozinho nas pausas: nesse caso religamos e continuamos somando,
+  // e so termina depois de 2,5 s sem palavra nova (ou quando o usuario toca para parar).
+  function startRecSession(firstWait) {
+    const r = new SR(); r.lang = 'pt-BR'; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1;
+    rec = r; lastInterim = '';
+    const finish = () => { stopping = true; try { r.stop(); } catch {} };
+    const armQuiet = (ms) => { clearTimeout(quietTimer); quietTimer = setTimeout(finish, ms); };
+    armQuiet(firstWait || 2500);
+    r.onresult = (e) => {
+      if (rec !== r) return;
+      armQuiet(2500);
+      lastInterim = sessionText(e.results);
       emit({ type: 'speech_level', level: 60, speaking: true });
-      if (interim.trim()) lastInterim = interim.trim();
-      const inp = document.getElementById('input'); if (inp) inp.placeholder = (finalText + interim) || 'Ouvindo…';
+      const inp = document.getElementById('input'); if (inp) inp.placeholder = mergeSpeech(finalText, lastInterim) || 'Ouvindo…';
     };
-    rec.onerror = (e) => {
+    r.onerror = (e) => {
+      if (rec !== r) return;
+      if (e.error === 'no-speech' && !stopping && (finalText || lastInterim)) return; // pausa no meio da fala: o onend religa
+      clearTimeout(quietTimer);
       if (autoVoice && (e.error === 'not-allowed' || e.error === 'service-not-allowed')) {
         // o navegador exige um toque antes de ligar o microfone: oferece o botao
         autoVoice = false; rec = null;
@@ -98,18 +121,75 @@
         return;
       }
       autoVoice = false;
-      const heardSoFar = (finalText.trim() + ' ' + lastInterim).trim();
+      const heardSoFar = mergeSpeech(finalText, lastInterim);
       if (heardSoFar && e.error !== 'not-allowed' && e.error !== 'service-not-allowed') { rec = null; emit({ type: 'speech_final', text: heardSoFar }); return; } // ja ouviu algo: manda
       const msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'O navegador bloqueou o microfone. Permita o microfone para este site nas configurações.' : e.error === 'no-speech' ? 'Não captei sua voz. Tente de novo mais perto do microfone.' : 'Erro no ditado: ' + e.error;
       rec = null; emit({ type: 'speech_error', message: msg });
     };
-    rec.onstart = () => { autoVoice = false; };
-    // alguns celulares encerram sem confirmar o ultimo trecho: entao vale o que ja apareceu na tela
-    rec.onend = () => { if (rec) { rec = null; const t = (finalText.trim() + ' ' + lastInterim).trim(); emit({ type: 'speech_final', text: t }); } };
-    try { rec.start(); } catch (e) { rec = null; emit({ type: 'speech_error', message: 'Não consegui ligar o microfone: ' + e.message }); }
+    r.onstart = () => { autoVoice = false; };
+    r.onend = () => {
+      if (rec !== r) return;
+      finalText = mergeSpeech(finalText, lastInterim); lastInterim = '';
+      if (!stopping) { // o celular encerrou sozinho numa pausa: continua ouvindo e somando
+        try { startRecSession(2500); return; } catch {}
+      }
+      clearTimeout(quietTimer); rec = null;
+      emit({ type: 'speech_final', text: finalText });
+    };
+    try { r.start(); } catch (e) { clearTimeout(quietTimer); rec = null; emit({ type: 'speech_error', message: 'Não consegui ligar o microfone: ' + e.message }); }
   }
-  function speechStop() { if (NATIVE) { NATIVE.stopSpeech(); return; } if (rec) try { rec.stop(); } catch {} }
+  function speechStop() { if (NATIVE) { NATIVE.stopSpeech(); return; } stopping = true; if (rec) try { rec.stop(); } catch {} }
+  // ---- voz humana (neural, gerada no computador) com reserva na voz do aparelho ----
+  let speakGen = 0, player = null;
+  // avisa o "Ok Claudio" do app Android o que esta sendo falado (filtro: a propria voz nao ativa a escuta)
+  const avisaFalando = (t) => { try { if (NATIVE && NATIVE.falando) NATIVE.falando(String(t || '')); } catch {} };
+  function stopNeural() { avisaFalando(''); speakGen++; if (player) { try { player.pause(); player.removeAttribute('src'); player.load(); } catch {} player = null; } }
+  function splitSpeech(text) {
+    const out = []; let cur = '';
+    for (const s of String(text || '').replace(/\s+/g, ' ').match(/[^.!?;:\n]+[.!?;:\n]*|[.!?;:\n]+/g) || []) {
+      if (cur && (cur + s).length > (out.length ? 1200 : 110)) { out.push(cur.trim()); cur = ''; } // pedacos grandes: o audio vem em fluxo
+      cur += s;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out.filter((c) => /[\p{L}\p{N}]/u.test(c));
+  }
+  // o audio chega em fluxo (GET): o aparelho comeca a tocar em ~1 s, mesmo com texto longo
+  function ttsUrl(t) {
+    const voz = localStorage.getItem('cb_voz') || '';
+    return 'api/tts?t=' + encodeURIComponent(token) + '&voz=' + encodeURIComponent(voz) + '&text=' + encodeURIComponent(t);
+  }
   function speak(text) {
+    stopNeural(); if (window.speechSynthesis) speechSynthesis.cancel();
+    if (localStorage.getItem('cb_voz') === 'aparelho') return deviceSpeak(text);
+    const chunks = splitSpeech(text);
+    if (!chunks.length) { emit({ type: 'speak_done' }); return; }
+    const gen = speakGen;
+    avisaFalando(chunks.join(' '));
+    const els = [];
+    const tries = [];
+    const get = (i) => { if (!els[i]) { const a = new Audio(); a.preload = 'auto'; a.src = ttsUrl(chunks[i]) + (tries[i] ? '&r=' + tries[i] : ''); els[i] = a; } return els[i]; };
+    // deu erro: tenta de novo com a voz humana (nunca cai na voz robotica do aparelho)
+    const fallback = (i, err) => {
+      if (gen !== speakGen) return;
+      tries[i] = (tries[i] || 0) + 1;
+      if (err && err.name === 'NotAllowedError') { player = null; emit({ type: 'speak_done' }); return; } // navegador exige um toque: nao forca
+      if (tries[i] <= 2) { els[i] = null; setTimeout(() => playAt(i), 400 * tries[i]); return; }
+      playAt(i + 1); // nao deu: pula este pedaco em silencio
+    };
+    const playAt = (i) => {
+      if (gen !== speakGen) return;
+      if (i >= chunks.length) { player = null; avisaFalando(''); emit({ type: 'speak_done' }); return; }
+      const a = get(i); player = a;
+      let fim = false;
+      a.onended = () => { if (fim) return; fim = true; playAt(i + 1); };
+      a.onerror = () => { if (!fim && player === a) { fim = true; fallback(i); } };
+      a.onplaying = () => { if (i + 1 < chunks.length) get(i + 1); }; // ja baixa o proximo pedaco
+      a.play().catch((e) => { if (!fim && player === a) { fim = true; fallback(i, e); } });
+    };
+    playAt(0);
+    if (chunks.length > 1) get(1); // a 2a parte (em fluxo) ja comeca a baixar
+  }
+  function deviceSpeak(text) {
     if (NATIVE) { NATIVE.speak(String(text || '')); return; }
     if (!window.speechSynthesis) return;
     speechSynthesis.cancel();
@@ -128,7 +208,7 @@
     speechStart: () => (speechStart(), true),
     speechStop: () => (speechStop(), true),
     speak: (m) => (speak(m.text), true),
-    stopSpeaking: () => (NATIVE ? NATIVE.stopSpeaking() : window.speechSynthesis && speechSynthesis.cancel(), true),
+    stopSpeaking: () => (stopNeural(), NATIVE ? NATIVE.stopSpeaking() : window.speechSynthesis && speechSynthesis.cancel(), true),
     alert: () => { try { bell.currentTime = 0; bell.play().catch(() => {}); } catch {} if (navigator.vibrate) navigator.vibrate(200); return true; },
     openSettings: () => false
   };

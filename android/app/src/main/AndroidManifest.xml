@@ -65,6 +65,13 @@
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
             <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
         </receiver>
+
+        <!-- vigia: confere a cada poucos minutos se a escuta do Ok Claudio continua ligada -->
+        <receiver android:name=".Watchdog" android:exported="false" />
     </application>
 </manifest>

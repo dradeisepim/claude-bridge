@@ -51,6 +51,7 @@ public class WakeService extends Service implements RecognitionListener {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Set<String> w1 = new HashSet<>(Arrays.asList(WAKE1)), w2 = new HashSet<>(Arrays.asList(WAKE2));
     private final Runnable autoResume = this::resume;
+    private boolean startFailed = false;
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -75,11 +76,13 @@ public class WakeService extends Service implements RecognitionListener {
             // Android 14: o microfone nao pode ser ligado em segundo plano. Em vez de travar, pede um toque.
             Log.w(TAG, "nao deu para ligar a escuta em segundo plano: " + e.getMessage());
             notifyTapToResume(this);
+            startFailed = true; // nao tenta de novo em segundos (evita ficar piscando); o vigia tenta em alguns minutos
             stopSelf();
             return START_NOT_STICKY;
         }
         getSystemService(NotificationManager.class).cancel(2);
         running = true;
+        Watchdog.schedule(this, Watchdog.INTERVAL);
         if (wakeLock == null) {
             wakeLock = ((PowerManager) getSystemService(Context.POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "claudebridge:escuta");
             wakeLock.acquire();
@@ -139,7 +142,7 @@ public class WakeService extends Service implements RecognitionListener {
             for (int i = 0; i < r.length(); i++) {
                 JSONObject w = r.getJSONObject(i);
                 if (!w2.contains(w.optString("word")) || w.optDouble("conf", 0) < MIN_CONF) continue;
-                if (i == 0) { if (w.optDouble("start", 0) - prevW1End < 1.5) return true; continue; }
+                if (i == 0) { if (w.optDouble("start", 0) - prevW1End < 1.5 || okRecente()) return true; continue; }
                 if (w1.contains(r.getJSONObject(i - 1).optString("word"))) return true;
             }
         } catch (Exception ignored) {}
@@ -147,6 +150,9 @@ public class WakeService extends Service implements RecognitionListener {
     }
 
     private String lastPartialLog = "";
+    /** Quando um parcial terminou em "ok/oi/olá" (relogio do celular). */
+    private long okVistoEm = 0;
+    private boolean okRecente() { return System.currentTimeMillis() - okVistoEm < 2500; }
     @Override public void onResult(String hyp) { Log.i(TAG, "result " + hyp.replaceAll("\\s+", " ")); if (!waking && isWake(hyp)) main.post(this::onWake); }
     @Override public void onFinalResult(String hyp) { Log.i(TAG, "final " + hyp.replaceAll("\\s+", " ")); if (!waking && isWake(hyp)) main.post(this::onWake); }
     @Override public void onPartialResult(String hyp) {
@@ -158,14 +164,35 @@ public class WakeService extends Service implements RecognitionListener {
             String[] p = new JSONObject(hyp).optString("partial", "").trim().split("\\s+");
             for (int i = 1; i < p.length; i++)
                 if (w1.contains(p[i - 1]) && w2.contains(p[i]) && !waking) { main.post(this::onWake); return; }
+            // o Vosk as vezes troca o parcial "ok" por "claudio" (apaga o "ok"): vale se o "ok" foi ouvido ha pouco
+            if (p.length > 0 && w2.contains(p[0]) && okRecente() && !waking) { main.post(this::onWake); return; }
+            if (p.length > 0 && w1.contains(p[p.length - 1])) okVistoEm = System.currentTimeMillis();
         } catch (Exception ignored) {}
     }
     @Override public void onError(Exception e) { Log.e(TAG, "erro", e); status = "Erro: " + e.getMessage(); main.postDelayed(this::startListening, 5000); }
     @Override public void onTimeout() { startListening(); }
 
+    // ---- filtro de voz: o proprio Claude falando (pelo alto-falante) nao pode ativar o "Ok Claudio" ----
+    private static volatile String falando = "";
+    private static volatile long falandoAte = 0;
+    static String semAcento(String s) {
+        return java.text.Normalizer.normalize(s == null ? "" : s.toLowerCase(), java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+    }
+    /** A pagina avisa o texto que o Claude esta lendo em voz alta ("" = terminou). */
+    static void setFalando(String texto) {
+        falando = semAcento(texto);
+        falandoAte = falando.isEmpty() ? 0 : System.currentTimeMillis() + 8000 + falando.length() * 90L;
+    }
+    /** O que foi ouvido estava no texto que o Claude esta falando? Entao e a voz dele, nao a do usuario. */
+    static boolean ehVozDoClaude() {
+        if (System.currentTimeMillis() > falandoAte) return false;
+        return falando.matches("(?s).*\\bclaudi[oa]\\b.*");
+    }
+
     private boolean waking = false;
     private void onWake() {
         if (waking) return;
+        if (ehVozDoClaude()) { Log.i(TAG, "ignorado: era a voz do proprio Claude"); lastHeard = "(ignorei: era a voz do próprio Claude)"; return; }
         waking = true;
         SpeechService s = speech; speech = null;
         if (s != null) { s.stop(); s.shutdown(); } // solta o microfone para a tela de pedido
@@ -197,14 +224,13 @@ public class WakeService extends Service implements RecognitionListener {
 
     private Notification notification(String text) {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, WakeService.class).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
+        // sem botao "Desligar" aqui: a escuta fica sempre ligada (desliga-se so nas Configuracoes do app)
         return new Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle("Claude Bridge está ouvindo")
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
-            .addAction(new Notification.Action.Builder(null, "Desligar", stop).build())
             .build();
     }
     /** Aviso "Toque para voltar a ouvir" (quando o Android nao deixa religar sozinho). */
@@ -223,8 +249,17 @@ public class WakeService extends Service implements RecognitionListener {
 
     private void update(String text) { getSystemService(NotificationManager.class).notify(1, notification(text)); }
 
+    /** O app foi fechado na lista de recentes: se o Android derrubar a escuta junto, o vigia religa. */
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        if (Config.enabled(this)) Watchdog.schedule(this, 5000);
+        super.onTaskRemoved(rootIntent);
+    }
+
     @Override public void onDestroy() {
         running = false; status = "Desligado";
+        // derrubada sem o usuario desligar: volta logo (ou em alguns minutos, se o Android acabou de bloquear)
+        if (Config.enabled(this)) Watchdog.schedule(this, startFailed ? Watchdog.INTERVAL : 10000);
+        startFailed = false;
         main.removeCallbacksAndMessages(null);
         if (speech != null) { speech.stop(); speech.shutdown(); speech = null; }
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();

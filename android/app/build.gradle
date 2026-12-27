@@ -9,8 +9,8 @@ android {
         applicationId 'com.claudebridge.app'
         minSdk 27
         targetSdk 34
-        versionCode 5
-        versionName '1.4'
+        versionCode 10
+        versionName '1.7.1'
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
     }
     signingConfigs {

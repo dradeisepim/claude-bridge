@@ -5,3 +5,4 @@ test/
 android/keystore/
 android/app/build/
 android/local.properties
+android/*.apk

@@ -9,6 +9,7 @@ import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import QRCode from 'qrcode';
+import { synthesize, streamTo } from './tts.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -138,6 +139,186 @@ class Agent {
   }
 }
 
+// ---------------- Gravador de conversas ----------------
+// O proprio servidor grava as respostas do Claude no arquivo da conversa. Assim nada se perde quando o
+// celular fecha o app, apaga a tela ou fica sem internet no meio de uma resposta: o Claude continua
+// trabalhando no computador e tudo fica salvo em "Conversas com Claude".
+const normTxt = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+const ruid = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const msgOf = (key) => String(key || '').replace(/:[^:]*$/, '');
+function sameItem(a, b) {
+  if (!a || !b || a.k !== b.k) return false;
+  if (a.uid && a.uid === b.uid) return true;
+  switch (a.k) {
+    case 'tool': case 'perm': return !!a.id && a.id === b.id;
+    case 'assistant': {
+      if (!a.key || !b.key) return false;
+      if (a.key === b.key) return true;
+      if (msgOf(a.key) !== msgOf(b.key)) return false;
+      const ta = normTxt(a.text), tb = normTxt(b.text);
+      return !!ta && !!tb && (ta.startsWith(tb.slice(0, 40)) || tb.startsWith(ta.slice(0, 40)));
+    }
+    case 'user': return a.text === b.text && (!a.ts || !b.ts || a.ts === b.ts);
+    case 'notice': return a.text === b.text;
+  }
+  return false;
+}
+function fillItem(a, b) {
+  if (a.k === 'tool' && a.output == null && b.output != null) { a.output = b.output; a.isError = b.isError; }
+  if (a.k === 'perm' && !a.decision && b.decision) a.decision = b.decision;
+  if (a.k === 'assistant') {
+    if (!a.final && b.final) { a.text = b.text; a.final = true; }
+    else if (!a.final && String(b.text || '').length > String(a.text || '').length) a.text = b.text;
+    if (!a.meta && b.meta) a.meta = b.meta;
+  }
+}
+// junta em "base" os itens de "extra" que faltam, mantendo a ordem
+function mergeConv(base, extra) {
+  if (!extra) return base;
+  const items = base.items = Array.isArray(base.items) ? base.items : [];
+  let pos = -1;
+  for (const it of extra.items || []) {
+    let j = items.findIndex((x, i) => i > pos && sameItem(x, it));
+    if (j < 0) j = items.findIndex((x) => sameItem(x, it));
+    if (j < 0) { items.splice(pos + 1, 0, it); pos++; continue; }
+    fillItem(items[j], it);
+    if (j > pos) pos = j;
+  }
+  if (extra.sessionId) base.sessionId = extra.sessionId;
+  if (!base.model && extra.model) base.model = extra.model;
+  if (!base.title && extra.title) base.title = extra.title;
+  if (String(extra.updatedAt || '') > String(base.updatedAt || '')) base.updatedAt = extra.updatedAt;
+  return base;
+}
+
+class Recorder {
+  constructor(onSaved) { this.cache = new Map(); this.timers = new Map(); this.busyConv = null; this.onSaved = onSaved; }
+  file(id) { return path.join(CONV, id + '.json'); }
+  get(id, create) {
+    id = safeId(id); if (!id) return null;
+    let c = this.cache.get(id);
+    if (!c) {
+      try { c = JSON.parse(fs.readFileSync(this.file(id), 'utf8')); } catch { c = null; }
+      if (!c) {
+        if (!create) return null;
+        const now = new Date().toISOString();
+        c = { id, title: '', createdAt: now, updatedAt: now, sessionId: null, cwd: '', items: [] };
+      }
+      if (!Array.isArray(c.items)) c.items = [];
+      this.cache.set(id, c);
+    }
+    return c;
+  }
+  touch(c) {
+    c.updatedAt = new Date().toISOString();
+    clearTimeout(this.timers.get(c.id));
+    this.timers.set(c.id, setTimeout(() => this.flush(c.id), 1000));
+  }
+  flush(id) {
+    clearTimeout(this.timers.get(id)); this.timers.delete(id);
+    const c = this.cache.get(id);
+    if (!c || (!c.items.length && !c.title)) return;
+    try { writeAtomic(this.file(id), JSON.stringify(c)); } catch (e) { log('gravador: ' + e.message); }
+  }
+  finish(c) {
+    c.updatedAt = new Date().toISOString();
+    this.flush(c.id); this.cache.delete(c.id);
+    if (this.onSaved) this.onSaved(c.id);
+  }
+  forget(id) { clearTimeout(this.timers.get(id)); this.timers.delete(id); this.cache.delete(id); }
+  flushAll() { for (const id of [...this.cache.keys()]) this.flush(id); }
+  // um aparelho salvou a conversa: junta com o que o servidor gravou e que o aparelho pode nao ter recebido
+  clientSave(id, data) {
+    const c = this.cache.get(id);
+    if (!c) return data;
+    let incoming; try { incoming = JSON.parse(data); } catch { return data; }
+    if (!incoming || typeof incoming !== 'object') return data;
+    const merged = mergeConv(incoming, c);
+    this.cache.set(id, merged);
+    clearTimeout(this.timers.get(id)); this.timers.delete(id);
+    return JSON.stringify(merged);
+  }
+  userSent(msg) {
+    if (!msg || msg.type !== 'user' || !msg.text) return;
+    const c = this.get(msg.convId, true); if (!c) return;
+    const lastUser = [...c.items].reverse().find((x) => x.k === 'user');
+    if (!lastUser || lastUser.text !== msg.text) c.items.push({ k: 'user', text: msg.text, ts: Date.now(), uid: ruid() });
+    if (!c.title) c.title = normTxt(msg.text).slice(0, 48) + (normTxt(msg.text).length > 48 ? '…' : '');
+    if (!c.cwd && msg.cwd) c.cwd = msg.cwd;
+    if (!c.turnStart) c.turnStart = Date.now();
+    this.busyConv = c.id;
+    this.touch(c);
+  }
+  onEvent(m) { try { this.apply(m); } catch (e) { log('gravador: ' + (e && e.stack || e)); } }
+  apply(m) {
+    if (!m || !m.type) return;
+    if (m.type === 'status' && m.busy && m.convId) this.busyConv = m.convId;
+    if (m.type === 'permission_cancel') {
+      for (const c of this.cache.values()) { const it = c.items.find((x) => x.k === 'perm' && x.id === m.id); if (it && !it.decision) { it.decision = 'cancel'; this.touch(c); } }
+      return;
+    }
+    if (m.type === 'agent_exit') {
+      const c = this.busyConv && this.cache.get(this.busyConv);
+      if (c) { c.items.push({ k: 'notice', err: true, text: 'O processo do Claude Code terminou.', uid: ruid() }); this.finish(c); }
+      this.busyConv = null; return;
+    }
+    if (!['session', 'assistant_text', 'tool_use', 'tool_result', 'permission_request', 'error', 'result', 'session_closed'].includes(m.type)) return;
+    const c = m.convId ? (m.type === 'session_closed' ? this.cache.get(m.convId) : this.get(m.convId, false)) : null;
+    if (!c) return;
+    switch (m.type) {
+      case 'session':
+        if (m.sessionId) c.sessionId = m.sessionId;
+        if (m.model) c.model = m.model;
+        this.touch(c); break;
+      case 'assistant_text': {
+        const key = m.msgId + ':' + m.index, t = normTxt(m.text);
+        const cands = c.items.filter((x) => x.k === 'assistant' && x.key && x.key.startsWith(m.msgId + ':'));
+        const it = cands.find((x) => x.key === key && (!normTxt(x.text) || t.startsWith(normTxt(x.text).slice(0, 40))))
+          || cands.find((x) => normTxt(x.text) && t.startsWith(normTxt(x.text).slice(0, 40)));
+        if (it) { it.text = m.text; it.final = true; }
+        else c.items.push({ k: 'assistant', text: m.text, final: true, key, uid: ruid() });
+        this.touch(c); break;
+      }
+      case 'tool_use':
+        if (!c.items.some((x) => x.k === 'tool' && x.id === m.id)) { c.items.push({ k: 'tool', id: m.id, name: m.name, input: m.input, sub: m.sub, uid: ruid() }); this.touch(c); }
+        break;
+      case 'tool_result': {
+        const it = c.items.find((x) => x.k === 'tool' && x.id === m.id);
+        if (it) { it.output = m.output; it.isError = m.isError; this.touch(c); }
+        break;
+      }
+      case 'permission_request':
+        if (!c.items.some((x) => x.k === 'perm' && x.id === m.id)) { c.items.push({ k: 'perm', id: m.id, convId: c.id, toolName: m.toolName, input: m.input, blockedPath: m.blockedPath, uid: ruid() }); this.touch(c); }
+        break;
+      case 'error':
+        c.items.push({ k: 'notice', err: true, text: m.message, uid: ruid() }); this.touch(c); break;
+      case 'result': {
+        for (const x of c.items) if (x.k === 'assistant' && !x.final) x.final = true;
+        if (m.subtype !== 'success' || m.isError) {
+          const errs = (m.errors || []).join('; ');
+          const text = m.subtype === 'error_during_execution' ? 'Tarefa interrompida.' + (errs ? ' ' + errs : '') : 'O Claude terminou com erro: ' + (errs || m.text || m.subtype);
+          const last = c.items[c.items.length - 1];
+          if (!(last && last.k === 'notice' && last.text === text)) c.items.push({ k: 'notice', err: m.subtype !== 'error_during_execution' || !!errs, text, uid: ruid() });
+        } else {
+          const last = [...c.items].reverse().find((x) => x.k === 'assistant');
+          if (last && !last.meta) {
+            const secs = c.turnStart ? ((Date.now() - c.turnStart) / 1000).toFixed(1) : ((m.durationMs || 0) / 1000).toFixed(1);
+            last.meta = secs + ' s' + (m.numTurns > 1 ? ' · ' + m.numTurns + ' etapas' : '');
+          }
+        }
+        delete c.turnStart;
+        if (this.busyConv === c.id) this.busyConv = null;
+        this.finish(c); break;
+      }
+      case 'session_closed':
+        if (this.busyConv === c.id) this.busyConv = null;
+        this.finish(c); break;
+    }
+  }
+}
+
+export { Recorder, mergeConv };
+
 // ---------------- Servidor ----------------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.wav': 'audio/wav', '.md': 'text/markdown; charset=utf-8' };
 
@@ -146,7 +327,9 @@ export function startServer({ host = '127.0.0.1', port, quiet = false } = {}) {
   port = port || cfg.port;
   const clients = new Set();
   const broadcast = (m) => { const s = JSON.stringify(m); for (const c of clients) if (c.readyState === 1) c.send(s); };
-  const agent = new Agent(cfg, broadcast);
+  const recorder = new Recorder((id) => broadcast({ type: 'conv_changed', id, from: 'servidor' }));
+  const agent = new Agent(cfg, (m) => { recorder.onEvent(m); broadcast(m); });
+  process.on('exit', () => { try { recorder.flushAll(); } catch {} });
   const failures = new Map();
 
   async function phoneInfo(base) {
@@ -175,6 +358,34 @@ export function startServer({ host = '127.0.0.1', port, quiet = false } = {}) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Content-Type', 'application/json');
       return res.end(JSON.stringify(await phoneInfo()));
+    }
+    // Voz humana (neural): devolve MP3. Exige o codigo de acesso. GET ?t=&text=&voz=  ou  POST {t,text,voz}
+    if (u.pathname === '/api/tts') {
+      if (req.headers.origin === 'https://app.claudebridge') res.setHeader('Access-Control-Allow-Origin', 'https://app.claudebridge'); // app do Windows
+      let q = { t: u.searchParams.get('t'), text: u.searchParams.get('text'), voz: u.searchParams.get('voz'), rate: u.searchParams.get('rate') };
+      if (req.method === 'POST') {
+        let body = '';
+        for await (const ch of req) { body += ch; if (body.length > 64 * 1024) break; }
+        try { q = { ...q, ...JSON.parse(body) }; } catch {}
+      }
+      if (!tokenOk(cfg, q.t || req.headers['x-cb-token'])) { res.statusCode = 401; return res.end(); }
+      if (req.method === 'GET') { // em fluxo: o <audio> do aparelho toca enquanto chega
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        try { await streamTo(res, q.text, { voice: q.voz || undefined, rate: q.rate || undefined }); }
+        catch (e) { log('voz neural falhou: ' + e.message); if (!res.headersSent) { res.statusCode = 502; } res.end(); }
+        return;
+      }
+      try {
+        const mp3 = await synthesize(q.text, { voice: q.voz || undefined, rate: q.rate || undefined });
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Content-Length', mp3.length);
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        return res.end(mp3);
+      } catch (e) {
+        log('voz neural falhou: ' + e.message);
+        res.statusCode = 502; return res.end('tts');
+      }
     }
     let rel = decodeURIComponent(u.pathname);
     if (rel === '/') rel = '/index.html';
@@ -218,7 +429,7 @@ export function startServer({ host = '127.0.0.1', port, quiet = false } = {}) {
           case 'init': reply({ ok: true, web: true, adminUser: os.userInfo().username, clientUser: local ? 'este computador' : 'celular/outro aparelho', host: os.hostname(), platform: process.platform, workspace: cfg.workspace, version: PKG.version, local, siteUrl: SITE_URL }); break;
           case 'connect': agent.ensure(); reply(true); break;
           case 'disconnect': agent.stop(); reply(true); break;
-          case 'send': { let msg = JSON.parse(m.msg); reply(agent.send(msg)); break; }
+          case 'send': { let msg = JSON.parse(m.msg); recorder.userSent(msg); reply(agent.send(msg)); break; }
           case 'listConversations': {
             const list = [];
             for (const f of fs.readdirSync(CONV).filter((x) => x.endsWith('.json'))) {
@@ -226,9 +437,9 @@ export function startServer({ host = '127.0.0.1', port, quiet = false } = {}) {
             }
             reply(list); break;
           }
-          case 'loadConversation': { const id = safeId(m.id); const f = id && path.join(CONV, id + '.json'); reply(f && fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null); break; }
-          case 'saveConversation': { const id = safeId(m.id); if (!id) throw new Error('id invalido'); writeAtomic(path.join(CONV, id + '.json'), m.data); broadcast({ type: 'conv_changed', id, from: m.client }); reply(true); break; }
-          case 'deleteConversation': { const id = safeId(m.id); if (id) fs.rmSync(path.join(CONV, id + '.json'), { force: true }); reply(true); break; }
+          case 'loadConversation': { const id = safeId(m.id); if (id) recorder.flush(id); const f = id && path.join(CONV, id + '.json'); reply(f && fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null); break; }
+          case 'saveConversation': { const id = safeId(m.id); if (!id) throw new Error('id invalido'); writeAtomic(path.join(CONV, id + '.json'), recorder.clientSave(id, m.data)); broadcast({ type: 'conv_changed', id, from: m.client }); reply(true); break; }
+          case 'deleteConversation': { const id = safeId(m.id); if (id) { recorder.forget(id); fs.rmSync(path.join(CONV, id + '.json'), { force: true }); } reply(true); break; }
           case 'loadSettings': { const f = path.join(DATA, 'settings.json'); reply(fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null); break; }
           case 'saveSettings': {
             writeAtomic(path.join(DATA, 'settings.json'), m.data);

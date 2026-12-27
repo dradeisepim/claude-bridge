@@ -186,12 +186,24 @@ function userMessage(msg) {
   cur.queue.push({ type: 'user', message: { role: 'user', content: msg.text }, parent_tool_use_id: null });
 }
 
+// Abre ja uma sessao nova e vazia do Claude Code (pedido feito quando o aplicativo ou o celular abre,
+// ou quando o usuario clica em "Nova conversa"), para que a primeira mensagem encontre o Claude Code pronto.
+// Nunca derruba uma sessao que esta trabalhando.
+function startFresh(msg) {
+  if (!msg.convId) return;
+  if (cur && cur.convId === msg.convId) { send({ type: 'claude_starting', convId: cur.convId, cwd: cur.cwd }); return; }
+  if (cur && cur.busy) { log('sessao nova adiada: ' + cur.convId + ' ainda esta trabalhando'); return; }
+  closeSession('nova sessao');
+  startSession({ convId: msg.convId, cwd: msg.cwd, permissionMode: msg.permissionMode, model: msg.model });
+}
+
 const rl = readline.createInterface({ input: process.stdin });
 rl.on('line', (line) => {
   let msg; try { msg = JSON.parse(line); } catch { return; }
   try {
     switch (msg.type) {
       case 'user': userMessage(msg); break;
+      case 'start_session': startFresh(msg); break;
       case 'interrupt':
         if (cur) {
           for (const [, p] of cur.pending) p.resolve({ behavior: 'deny', message: 'Interrompido pelo usuario.', interrupt: true });

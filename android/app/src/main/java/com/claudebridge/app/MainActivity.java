@@ -78,7 +78,7 @@ public class MainActivity extends Activity {
         c.addView(section("3. Usar"));
         Button test = button("🎙️  Testar agora (sem dizer a frase)"); test.setOnClickListener(v -> startActivity(new Intent(this, ListenActivity.class))); c.addView(test);
         Button open = button("Abrir o Claude Bridge"); open.setOnClickListener(v -> { if (Config.valid(Config.link(this))) { startActivity(new Intent(this, ChatActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)); finish(); } else toast("Cole o link do computador primeiro."); }); c.addView(open);
-        c.addView(text("Dicas: fale a frase com calma, como um nome: “Ok, Cláudio”. Funciona com a tela apagada; o aviso “Claude Bridge está ouvindo” fica na barra de notificações enquanto a escuta estiver ligada. A escuta acontece só dentro do celular, sem internet: nenhum som é enviado até você dizer a frase. Depois de reiniciar o celular, abra este app uma vez.", 13, 0xFF9B9B9B, false));
+        c.addView(text("Dicas: fale a frase com calma, como um nome: “Ok, Cláudio”. Funciona com a tela apagada; o aviso “Claude Bridge está ouvindo” fica na barra de notificações enquanto a escuta estiver ligada. A escuta acontece só dentro do celular, sem internet: nenhum som é enviado até você dizer a frase. A escuta fica sempre ligada e volta sozinha quando o celular é reiniciado (só desliga pelo botão acima).", 13, 0xFF9B9B9B, false));
 
         setContentView(sv);
         handleIntent(getIntent());
@@ -91,7 +91,7 @@ public class MainActivity extends Activity {
             String u = d.getQueryParameter("u");
             if (u != null && saveLink(u)) {
                 linkEdit.setText(u);
-                if (!Config.enabled(this) && hasMic()) toggle();
+                if (!WakeService.running && hasMic()) toggle();
             }
         }
     }

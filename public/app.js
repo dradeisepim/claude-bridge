@@ -5,7 +5,60 @@ const $ = (id) => document.getElementById(id);
 const host = window.chrome && window.chrome.webview;
 const pendingReplies = new Map();
 let ridSeq = 0;
+// Voz humana no app do Windows: toca em fluxo o MP3 neural do servidor local do Claude Bridge (127.0.0.1:8765).
+// Se falhar, tenta de novo com a voz humana; a voz robotica do Windows so e usada se o usuario escolher 'aparelho'.
+const winVoice = { gen: 0, audio: null, token: null };
+function winStopVoice() { winVoice.gen++; if (winVoice.audio) { try { winVoice.audio.pause(); } catch {} winVoice.audio = null; } }
+async function winTtsToken() {
+  if (winVoice.token) return winVoice.token;
+  const r = await fetch('http://127.0.0.1:8765/api/local-pair', { cache: 'no-store' });
+  if (!r.ok) throw new Error('pair ' + r.status);
+  return (winVoice.token = (await r.json()).token);
+}
+function winSpeak(text) {
+  winStopVoice();
+  const gen = winVoice.gen;
+  const parts = []; let cur = '';
+  for (const s of String(text || '').replace(/\s+/g, ' ').match(/[^.!?;:\n]+[.!?;:\n]*|[.!?;:\n]+/g) || []) {
+    if (cur && (cur + s).length > (parts.length ? 1200 : 110)) { parts.push(cur.trim()); cur = ''; } // o audio vem em fluxo
+    cur += s;
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  const chunks = parts.filter((c) => /[\p{L}\p{N}]/u.test(c));
+  if (!chunks.length) { onHostMessage({ type: 'speak_done' }); return; }
+  const els = [];
+  const url = (t, i) => 'http://127.0.0.1:8765/api/tts?t=' + encodeURIComponent(t) + '&voz=' + encodeURIComponent(localStorage.getItem('cb_voz') || '') + '&text=' + encodeURIComponent(chunks[i]);
+  const tries = [];
+  let playAt = null;
+  // deu erro: tenta de novo com a voz humana (nunca cai na voz robotica do Windows)
+  const fallback = (i, err) => {
+    if (gen !== winVoice.gen) return;
+    tries[i] = (tries[i] || 0) + 1;
+    if (!playAt || (err && err.name === 'NotAllowedError')) { winVoice.audio = null; onHostMessage({ type: 'speak_done' }); return; }
+    if (tries[i] <= 2) { els[i] = null; setTimeout(() => playAt(i), 400 * tries[i]); return; }
+    playAt(i + 1);
+  };
+  winTtsToken().then((t) => {
+    const get = (i) => { if (!els[i]) { const a = new Audio(); a.preload = 'auto'; a.src = url(t, i) + (tries[i] ? '&r=' + tries[i] : ''); els[i] = a; } return els[i]; };
+    playAt = (i) => {
+      if (gen !== winVoice.gen) return;
+      if (i >= chunks.length) { winVoice.audio = null; onHostMessage({ type: 'speak_done' }); return; }
+      const a = get(i); winVoice.audio = a;
+      let fim = false;
+      a.onended = () => { if (fim) return; fim = true; playAt(i + 1); };
+      a.onerror = () => { if (!fim && winVoice.audio === a) { fim = true; winVoice.token = null; fallback(i); } };
+      a.onplaying = () => { if (i + 1 < chunks.length) get(i + 1); };
+      a.play().catch((e) => { if (!fim && winVoice.audio === a) { fim = true; fallback(i, e); } });
+    };
+    playAt(0);
+    if (chunks.length > 1) get(1); // a 2a parte (em fluxo) ja comeca a baixar
+  }).catch(() => fallback(0));
+}
 function call(cmd, args = {}) {
+  if (host && !host.isWeb && localStorage.getItem('cb_voz') !== 'aparelho') {
+    if (cmd === 'speak') { winSpeak(args.text); host.postMessage({ cmd: 'stopSpeaking', rid: 'v' + (++ridSeq) }); return Promise.resolve(true); }
+    if (cmd === 'stopSpeaking') winStopVoice();
+  }
   return new Promise((resolve, reject) => {
     const rid = 'r' + (++ridSeq);
     pendingReplies.set(rid, { resolve, reject });
@@ -14,7 +67,7 @@ function call(cmd, args = {}) {
 }
 
 const state = {
-  init: null, settings: { workspace: '', permissionMode: 'default', model: '', speak: false, autoSend: true },
+  init: null, settings: { workspace: '', permissionMode: 'default', model: '', speak: true, autoSend: true },
   index: [], open: new Map(), current: null, busyConv: null, connected: false, recording: false, dictBase: '',
   claudeActive: false
 };
@@ -163,6 +216,15 @@ function newConversation() {
   renderConversation();
   renderSidebar();
   $('input').focus();
+  warmSession();
+}
+// Sessao nova ja aberta: assim que o aplicativo (ou o celular) abre e conecta, o Claude Code e iniciado
+// do zero para a conversa nova, sem esperar a primeira mensagem.
+function warmSession() {
+  const conv = state.current;
+  if (!state.connected || !conv || conv.items.length || conv.sessionId || state.busyConv || state.warmedConv === conv.id) return;
+  state.warmedConv = conv.id;
+  send({ type: 'start_session', convId: conv.id, cwd: conv.cwd, permissionMode: state.settings.permissionMode, model: state.settings.model || undefined });
 }
 async function openConversation(id) {
   const conv = await getConv(id);
@@ -430,7 +492,7 @@ function onHostMessage(m) {
       if (state.busyConv === m.convId) setBusy(null);
       break;
     case 'agent_exit':
-      state.claudeActive = false; setConnDetail();
+      state.claudeActive = false; state.warmedConv = null; setConnDetail();
       if (state.busyConv) { const c = convOf(state.busyConv); if (c) pushItem(c, { k: 'notice', err: true, text: 'O processo do Claude Code terminou.' }); setBusy(null); }
       break;
     case 'error':
@@ -483,14 +545,36 @@ function setConnDetail() {
   if (!state.connected) return;
   $('connDetail').textContent = (state.claudeActive ? 'Claude Code ativo' : 'Claude Code ocioso') + ' · conta ' + (state.adminUser || '') + (state.mode === 'segundo-plano' ? ' (2º plano)' : '');
 }
+// Depois que a conexao volta (ex.: o celular ficou com a tela apagada), recarrega do computador a conversa
+// aberta: o computador continuou gravando as respostas enquanto o aparelho estava desligado.
+async function resyncAfterReconnect() {
+  try {
+    const cur = state.current;
+    for (const id of [...state.open.keys()]) if (!cur || id !== cur.id) state.open.delete(id);
+    if (cur && cur.items.length) {
+      const raw = await call('loadConversation', { id: cur.id });
+      if (raw && state.current === cur) {
+        const fresh = JSON.parse(raw);
+        if (Array.isArray(fresh.items)) {
+          for (const k of [...streamItems.keys()]) if (k.startsWith(cur.id + '|')) streamItems.delete(k);
+          state.open.set(fresh.id, fresh); state.current = fresh; renderConversation();
+        }
+      }
+    }
+    refreshIndex();
+  } catch (e) { console.error(e); }
+}
 function onConn(m) {
   if (m.state === 'conectando') { state.connected = false; setConn('wait', 'Conectando…', m.detail); }
   else if (m.state === 'conectado') {
     const d = parseInput(m.detail) || {};
     state.connected = true; state.adminUser = d.adminUser; state.mode = d.mode;
     setConn('on', 'Conectado', ''); setConnDetail();
+    if (state.wasConnected) resyncAfterReconnect();
+    state.wasConnected = true;
+    warmSession();
   } else if (m.state === 'desconectado') {
-    state.connected = false; state.claudeActive = false;
+    state.connected = false; state.claudeActive = false; state.warmedConv = null;
     setConn('off', 'Desconectado', 'Reconecta ao enviar uma mensagem');
     if (state.busyConv) { const c = convOf(state.busyConv); if (c) pushItem(c, { k: 'notice', err: true, text: m.detail }); setBusy(null); }
   } else if (m.state === 'erro') {
@@ -667,6 +751,7 @@ function openSettingsModal() {
   $('setWorkspace').value = s.workspace || (state.init && state.init.workspace) || '';
   $('setMode').value = s.permissionMode; $('setModel').value = s.model || '';
   $('setSpeak').checked = !!s.speak; $('setAutoSend').checked = !!s.autoSend;
+  $('setVoz').value = localStorage.getItem('cb_voz') || '';
   $('setAutoListenWrap').classList.toggle('hidden', !isWeb);
   $('setAutoListen').checked = localStorage.getItem('cb_ouvir_ao_abrir') !== '0';
   $('setInfo').textContent = `Você: ${state.init?.clientUser} · Claude Code roda como: ${state.init?.adminUser} · Histórico salvo em %APPDATA%\\ClaudeBridge\\conversas`;
@@ -676,6 +761,9 @@ async function saveSettings() {
   const s = state.settings;
   s.workspace = $('setWorkspace').value.trim(); s.permissionMode = $('setMode').value; s.model = $('setModel').value;
   s.speak = $('setSpeak').checked; s.autoSend = $('setAutoSend').checked;
+  const vozAntes = localStorage.getItem('cb_voz') || '';
+  localStorage.setItem('cb_voz', $('setVoz').value);
+  if ($('setVoz').value !== vozAntes && s.speak) call('speak', { text: 'Oi! Esta é a voz que vou usar para ler as respostas.' });
   if (isWeb) localStorage.setItem('cb_ouvir_ao_abrir', $('setAutoListen').checked ? '1' : '0');
   await call('saveSettings', { data: JSON.stringify(s) });
   if (state.current && !state.current.items.length) { state.current.cwd = s.workspace; $('convFolder').textContent = s.workspace ? '📁 ' + s.workspace : ''; }

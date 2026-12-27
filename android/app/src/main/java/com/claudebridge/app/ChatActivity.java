@@ -78,10 +78,15 @@ public class ChatActivity extends Activity {
             @Override public void onPageStarted(WebView v, String url, Bitmap f) { pageReady = false; }
             @Override public void onPageFinished(WebView v, String url) {
                 pageReady = true;
+                if (url != null && !url.startsWith("data:")) offlineTries = 0;
                 if (pendingQuick != null) { String q = pendingQuick; pendingQuick = null; h.postDelayed(() -> js(q), 300); }
             }
             @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
                 if (r.isForMainFrame()) showOffline(String.valueOf(e.getDescription()));
+            }
+            @Override public void onReceivedHttpError(WebView v, WebResourceRequest r, android.webkit.WebResourceResponse e) {
+                // servidor reiniciando: o Tailscale responde 502/503/504 — mostra a tela de erro, que tenta de novo sozinha
+                if (r.isForMainFrame() && e.getStatusCode() >= 500) showOffline("O computador respondeu " + e.getStatusCode() + " (o Claude Bridge pode estar reiniciando).");
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -135,7 +140,14 @@ public class ChatActivity extends Activity {
             + "&nbsp;<button onclick='CBAndroid.settings()' style='font-size:17px;padding:12px 22px;border-radius:12px;border:1px solid #555;background:#2f2f2f;color:#fff'>Configurar</button></p></body></html>";
         loadedLink = null;
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
+        // tenta de novo sozinho (o Tailscale costuma levar alguns segundos para voltar depois de trocar de rede)
+        offlineTries++;
+        long wait = Math.min(15000, 2000L * offlineTries);
+        h.removeCallbacks(autoRetry);
+        h.postDelayed(autoRetry, wait);
     }
+    private int offlineTries = 0;
+    private final Runnable autoRetry = () -> { if (loadedLink == null && !isFinishing() && !isDestroyed()) load(new Intent()); };
 
     private void js(String code) { if (web != null) web.evaluateJavascript(code, null); }
     private void toPage(String type, String key, String value) {
@@ -225,9 +237,14 @@ public class ChatActivity extends Activity {
 
     // ---------- escuta do "Ok Claudio": pausada enquanto o app esta na tela (libera o microfone) ----------
     private void pauseWake() { if (WakeService.running) startService(new Intent(this, WakeService.class).setAction(WakeService.ACTION_PAUSE)); }
-    private void resumeWake() { if (WakeService.running) startService(new Intent(this, WakeService.class).setAction(WakeService.ACTION_RESUME)); }
+    private void resumeWake() {
+        if (WakeService.running) startService(new Intent(this, WakeService.class).setAction(WakeService.ACTION_RESUME));
+        // a escuta tinha caido: religa agora, enquanto o app ainda esta na tela (o Android permite o microfone)
+        else if (Config.enabled(this)) try { startForegroundService(new Intent(this, WakeService.class)); } catch (Exception ignored) {}
+        Watchdog.schedule(this, Watchdog.INTERVAL);
+    }
 
-    @Override protected void onResume() { super.onResume(); pauseWake(); }
+    @Override protected void onResume() { super.onResume(); pauseWake(); if (loadedLink == null && web != null) { offlineTries = 0; h.removeCallbacks(autoRetry); h.postDelayed(autoRetry, 500); } }
     @Override protected void onPause() { destroySr(); resumeWake(); super.onPause(); }
     @Override protected void onStop() {
         super.onStop();
@@ -249,6 +266,7 @@ public class ChatActivity extends Activity {
         @JavascriptInterface public void stopSpeech() { h.post(ChatActivity.this::stopSpeech); }
         @JavascriptInterface public void speak(String t) { h.post(() -> ChatActivity.this.speak(t)); }
         @JavascriptInterface public void stopSpeaking() { h.post(() -> { if (tts != null) tts.stop(); }); }
+        @JavascriptInterface public void falando(String t) { WakeService.setFalando(t); }
         @JavascriptInterface public void retry() { h.post(() -> load(new Intent())); }
         @JavascriptInterface public void settings() { h.post(() -> startActivity(new Intent(ChatActivity.this, MainActivity.class))); }
         @JavascriptInterface public String version() { return BuildConfig.VERSION_NAME; }

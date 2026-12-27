@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss: http://127.0.0.1:8765 http://localhost:8765; media-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss: http://127.0.0.1:8765 http://localhost:8765; media-src 'self' blob: http://127.0.0.1:8765">
 <title>Claude Bridge</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -126,6 +126,14 @@
       </select>
     </label>
     <label class="check"><input id="setSpeak" type="checkbox"> Ler respostas em voz alta</label>
+    <label>Voz
+      <select id="setVoz">
+        <option value="">Francisca — feminina, natural (padrão)</option>
+        <option value="pt-BR-ThalitaMultilingualNeural">Thalita — feminina, suave</option>
+        <option value="pt-BR-AntonioNeural">Antônio — masculina, natural</option>
+        <option value="aparelho">Voz do aparelho (robótica, funciona sem internet)</option>
+      </select>
+    </label>
     <label class="check"><input id="setAutoSend" type="checkbox"> Enviar automaticamente ao terminar de ditar</label>
     <label class="check hidden" id="setAutoListenWrap"><input id="setAutoListen" type="checkbox"> Começar ouvindo ao abrir o app no celular</label>
     <div class="modal-info muted small" id="setInfo"></div>
