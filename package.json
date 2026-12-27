@@ -1,6 +1,6 @@
 {
   "name": "claude-bridge",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Interface de chat (estilo ChatGPT) para o Claude Code, no navegador do computador e no celular. Windows, macOS e Linux.",
   "type": "module",
   "bin": {

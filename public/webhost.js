@@ -139,24 +139,38 @@
     try { r.start(); } catch (e) { clearTimeout(quietTimer); rec = null; emit({ type: 'speech_error', message: 'Não consegui ligar o microfone: ' + e.message }); }
   }
   function speechStop() { if (NATIVE) { NATIVE.stopSpeech(); return; } stopping = true; if (rec) try { rec.stop(); } catch {} }
-  // ---- voz humana (neural, gerada no computador) com reserva na voz do aparelho ----
+  // ---- voz humana (neural, gerada no computador); nunca cai na voz robotica (so se o usuario escolher) ----
+  // Um UNICO tocador, "destravado" no primeiro toque na tela: o Safari do iPhone (e o Chrome) so deixam tocar som
+  // depois de um toque, e a resposta chega bem depois. Reusando o mesmo tocador, ele continua liberado.
   let speakGen = 0, player = null;
+  const voz = new Audio(); voz.preload = 'auto'; voz.setAttribute('playsinline', '');
+  let destravado = false;
+  function destrava() {
+    if (destravado) return; destravado = true;
+    try { // 0,1 s de silencio (WAV gerado aqui mesmo) so para liberar o tocador
+      const n = 1600, b = new ArrayBuffer(44 + n * 2), d = new DataView(b), w = (o, s) => { for (let i = 0; i < s.length; i++) d.setUint8(o + i, s.charCodeAt(i)); };
+      w(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+      d.setUint32(24, 16000, true); d.setUint32(28, 32000, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); w(36, 'data'); d.setUint32(40, n * 2, true);
+      if (!voz.src) { voz.src = URL.createObjectURL(new Blob([b], { type: 'audio/wav' })); voz.play().catch(() => { destravado = false; }); }
+    } catch { destravado = false; }
+  }
+  for (const ev of ['pointerdown', 'touchend', 'keydown']) window.addEventListener(ev, destrava, { capture: true, passive: true });
   // avisa o "Ok Claudio" do app Android o que esta sendo falado (filtro: a propria voz nao ativa a escuta)
   const avisaFalando = (t) => { try { if (NATIVE && NATIVE.falando) NATIVE.falando(String(t || '')); } catch {} };
-  function stopNeural() { avisaFalando(''); speakGen++; if (player) { try { player.pause(); player.removeAttribute('src'); player.load(); } catch {} player = null; } }
+  function stopNeural() { avisaFalando(''); speakGen++; if (player) { try { player.pause(); } catch {} player = null; } }
   function splitSpeech(text) {
     const out = []; let cur = '';
     for (const s of String(text || '').replace(/\s+/g, ' ').match(/[^.!?;:\n]+[.!?;:\n]*|[.!?;:\n]+/g) || []) {
-      if (cur && (cur + s).length > (out.length ? 1200 : 110)) { out.push(cur.trim()); cur = ''; } // pedacos grandes: o audio vem em fluxo
+      if (cur && (cur + s).length > (out.length ? 1200 : 110)) { out.push(cur.trim()); cur = ''; } // 1o pedaco curto: comeca rapido
       cur += s;
     }
     if (cur.trim()) out.push(cur.trim());
     return out.filter((c) => /[\p{L}\p{N}]/u.test(c));
   }
-  // o audio chega em fluxo (GET): o aparelho comeca a tocar em ~1 s, mesmo com texto longo
+  // o audio chega em fluxo (GET): comeca a tocar antes de ficar pronto
   function ttsUrl(t) {
-    const voz = localStorage.getItem('cb_voz') || '';
-    return 'api/tts?t=' + encodeURIComponent(token) + '&voz=' + encodeURIComponent(voz) + '&text=' + encodeURIComponent(t);
+    const v = localStorage.getItem('cb_voz') || '';
+    return 'api/tts?t=' + encodeURIComponent(token) + '&voz=' + encodeURIComponent(v) + '&text=' + encodeURIComponent(t);
   }
   function speak(text) {
     stopNeural(); if (window.speechSynthesis) speechSynthesis.cancel();
@@ -165,29 +179,29 @@
     if (!chunks.length) { emit({ type: 'speak_done' }); return; }
     const gen = speakGen;
     avisaFalando(chunks.join(' '));
-    const els = [];
-    const tries = [];
-    const get = (i) => { if (!els[i]) { const a = new Audio(); a.preload = 'auto'; a.src = ttsUrl(chunks[i]) + (tries[i] ? '&r=' + tries[i] : ''); els[i] = a; } return els[i]; };
-    // deu erro: tenta de novo com a voz humana (nunca cai na voz robotica do aparelho)
+    const tries = [], warm = [];
+    // pede o pedaco seguinte ao servidor antes da hora: quando for tocar, ele ja esta pronto (no cache do servidor)
+    const aquece = (i) => { if (i < chunks.length && !warm[i]) { warm[i] = 1; fetch(ttsUrl(chunks[i])).then((r) => r.arrayBuffer()).catch(() => {}); } };
     const fallback = (i, err) => {
       if (gen !== speakGen) return;
       tries[i] = (tries[i] || 0) + 1;
-      if (err && err.name === 'NotAllowedError') { player = null; emit({ type: 'speak_done' }); return; } // navegador exige um toque: nao forca
-      if (tries[i] <= 2) { els[i] = null; setTimeout(() => playAt(i), 400 * tries[i]); return; }
+      if (err && err.name === 'NotAllowedError') { player = null; avisaFalando(''); emit({ type: 'speak_done' }); return; } // falta um toque na tela
+      if (tries[i] <= 2) { setTimeout(() => playAt(i), 400 * tries[i]); return; }
       playAt(i + 1); // nao deu: pula este pedaco em silencio
     };
     const playAt = (i) => {
       if (gen !== speakGen) return;
       if (i >= chunks.length) { player = null; avisaFalando(''); emit({ type: 'speak_done' }); return; }
-      const a = get(i); player = a;
+      const a = voz; player = a;
       let fim = false;
-      a.onended = () => { if (fim) return; fim = true; playAt(i + 1); };
-      a.onerror = () => { if (!fim && player === a) { fim = true; fallback(i); } };
-      a.onplaying = () => { if (i + 1 < chunks.length) get(i + 1); }; // ja baixa o proximo pedaco
-      a.play().catch((e) => { if (!fim && player === a) { fim = true; fallback(i, e); } });
+      a.onended = () => { if (fim || gen !== speakGen) return; fim = true; playAt(i + 1); };
+      a.onerror = () => { if (!fim && gen === speakGen) { fim = true; fallback(i); } };
+      a.onplaying = () => aquece(i + 1);
+      a.src = ttsUrl(chunks[i]) + (tries[i] ? '&r=' + tries[i] : '');
+      a.play().catch((e) => { if (!fim && gen === speakGen) { fim = true; fallback(i, e); } });
     };
     playAt(0);
-    if (chunks.length > 1) get(1); // a 2a parte (em fluxo) ja comeca a baixar
+    aquece(1); // a 2a parte ja comeca a ser gerada
   }
   function deviceSpeak(text) {
     if (NATIVE) { NATIVE.speak(String(text || '')); return; }
