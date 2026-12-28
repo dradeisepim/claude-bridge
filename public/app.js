@@ -54,7 +54,24 @@ function winSpeak(text) {
     if (chunks.length > 1) get(1); // a 2a parte (em fluxo) ja comeca a baixar
   }).catch(() => fallback(0));
 }
+// Botao flutuante "Parar voz": aparece enquanto a voz (Francisca etc.) le a resposta; um toque cala na hora.
+let vozBtn = null;
+function mostrarPararVoz(on) {
+  if (!vozBtn) {
+    if (!on || !document.body) return;
+    vozBtn = document.createElement('button');
+    vozBtn.id = 'stopVoiceBtn'; vozBtn.type = 'button';
+    vozBtn.textContent = '⏹ Parar voz';
+    vozBtn.title = 'Parar a leitura em voz alta';
+    vozBtn.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(120px + env(safe-area-inset-bottom,0px));z-index:9999;padding:12px 24px;border:0;border-radius:999px;background:#d93025;color:#fff;font-size:16px;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.35);cursor:pointer;display:none';
+    vozBtn.onclick = () => { call('stopSpeaking'); setListening(null); };
+    document.body.appendChild(vozBtn);
+  }
+  vozBtn.style.display = on ? 'block' : 'none';
+}
 function call(cmd, args = {}) {
+  if (cmd === 'speak') mostrarPararVoz(true);
+  else if (cmd === 'stopSpeaking') mostrarPararVoz(false);
   if (host && !host.isWeb && localStorage.getItem('cb_voz') !== 'aparelho') {
     if (cmd === 'speak') { winSpeak(args.text); host.postMessage({ cmd: 'stopSpeaking', rid: 'v' + (++ridSeq) }); return Promise.resolve(true); }
     if (cmd === 'stopSpeaking') winStopVoice();
@@ -106,9 +123,40 @@ function copyText(t, labelEl) {
     else toast('Copiado!');
   }).catch(() => toast('Não foi possível copiar.', true));
 }
+// Texto para a leitura em voz alta: so o que foi feito. Caminhos de pastas, nomes de arquivos, links e codigo
+// nao sao lidos (ficam na tela, para ler depois) — o usuario nao quer ouvir "barra invertida barra invertida...".
+const SPEECH_EXT = 'js|mjs|cjs|ts|tsx|jsx|json|java|kt|py|ps1|psm1|bat|cmd|sh|md|html?|css|xml|gradle|apk|aab|exe|msi|txt|log|ya?ml|toml|ini|cfg|conf|png|jpe?g|gif|svg|webp|ico|mp3|mp4|wav|ogg|zip|7z|rar|dll|jar|properties|lock|env|csv|xlsx?|docx?|pdf|pptx?|sql|db|jks|mdl';
+const SPEECH_FILE = new RegExp('(^|[\\s(\\[\'"])[\\w.%~-]+\\.(?:' + SPEECH_EXT + ')(?=$|[\\s),.;:!?\\]\'"])', 'gi');
+const SPEECH_PATH = /(?:\b[A-Za-z]:[\\/]|%\w+%[\\/]?|\\\\|~[\\/]|\.{1,2}[\\/]|(?<![\w/])\/(?:c|d|mnt|usr|home|tmp|etc|var|opt|data|sdcard|storage)\/)[^\s`'"<>|*?,;()]*/gi;
+const SPEECH_TECH = new RegExp('[\\\\/]|[=(){}<>;$%@]|^\\.|^--?\\w|^[\\w-]+(\\.[\\w-]+)+$|\\.(?:' + SPEECH_EXT + ')$', 'i');
 function plainForSpeech(md) {
-  return (md || '').replace(/```[\s\S]*?```/g, ' (bloco de código) ').replace(/`([^`]+)`/g, '$1')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[#*_>|~-]{1,3}/g, ' ').replace(/\s+/g, ' ').trim();
+  const lines = (md || '').replace(/```[\s\S]*?```/g, '\n').split('\n');
+  const out = [];
+  for (const line of lines) {
+    let t = line
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, (m, txt) => (SPEECH_TECH.test(txt.trim()) ? ' ' : txt))
+      .replace(/`([^`\n]+)`/g, (m, c) => (SPEECH_TECH.test(c.trim()) ? ' ' : c))
+      .replace(/<?https?:\/\/[^\s>)]+>?/g, ' ')
+      .replace(SPEECH_PATH, ' ')
+      .replace(SPEECH_FILE, '$1 ');
+    const removed = t !== line;
+    t = t.replace(/\(\s*[,.;:]?\s*\)/g, ' ').replace(/\s+([,.;:!?])/g, '$1').replace(/([,;:])(?:\s*[,;:])+/g, '$1');
+    const words = t.replace(/[#*_>|~`\-]/g, ' ').trim();
+    const isList = /^\s*(?:[-*+]|\d+[.)])\s/.test(line);
+    // linha que era so arquivo/caminho, ou "Instalador gerado: <caminho>": pula inteira
+    const drop = (!/\p{L}{2,}/u.test(words) && (isList || removed)) || (removed && /:\s*$/.test(words));
+    out.push({ t, drop, colon: /:\s*$/.test(words), blank: !drop && !words });
+  }
+  // "Arquivos alterados:" seguido so de arquivos (ja tirados): pula o titulo tambem
+  const keep = out.filter((o, i) => {
+    if (o.drop) return false;
+    if (!o.colon) return true;
+    const next = out.slice(i + 1).find((x) => !x.blank);
+    return !!next && !next.drop;
+  });
+  return keep.map((o) => o.t).join('\n')
+    .replace(/[#*_>|~-]{1,3}/g, ' ').replace(/\s+([,.;:!?])/g, '$1').replace(/\s+/g, ' ').trim();
 }
 
 // ---------------- Toast ----------------
@@ -373,6 +421,7 @@ async function sendMessage(text) {
     toast('O Claude ainda está trabalhando em outra conversa. Interrompa-a ou aguarde.', true); return;
   }
   if (state.recording) await call('speechStop');
+  for (let i = pendingAudio.length - 1; i >= 0; i--) if (pendingAudio[i].kind === 'speak') pendingAudio.splice(i, 1); // resposta antiga: nao le mais
   $('input').value = ''; autoGrow();
   if (!conv.title) { conv.title = text.replace(/\s+/g, ' ').slice(0, 48) + (text.length > 48 ? '…' : ''); $('convTitle').textContent = conv.title; }
   pushItem(conv, { k: 'user', text, ts: Date.now() });
@@ -459,7 +508,7 @@ function onHostMessage(m) {
     case 'permission_request':
       if (conv) {
         pushItem(conv, { k: 'perm', id: m.id, convId: conv.id, toolName: m.toolName, input: m.input, blockedPath: m.blockedPath });
-        call('alert');
+        quandoLivre('alert', () => call('alert'));
         if (conv !== state.current) toast('O Claude pede permissão na conversa "' + conv.title + '"', false, { label: 'Abrir', fn: () => openConversation(conv.id) });
         saveConv(conv);
       }
@@ -478,7 +527,7 @@ function onHostMessage(m) {
         } else if (last) {
           last.meta = secs + ' s' + (m.numTurns > 1 ? ' · ' + m.numTurns + ' etapas' : '');
           if (conv === state.current) scheduleRender(last);
-          if (state.settings.speak && last.text) call('speak', { text: plainForSpeech(last.text) });
+          if (state.settings.speak && last.text) { const t = plainForSpeech(last.text); quandoLivre('speak', () => call('speak', { text: t })); }
         }
         delete conv.turnStart;
         saveConv(conv, true); refreshIndex();
@@ -513,7 +562,7 @@ function onHostMessage(m) {
       setRecording('transcribing');
       break;
     case 'speak_done':
-      setListening(null);
+      setListening(null); mostrarPararVoz(false);
       break;
     case 'speech_final': {
       setRecording(false);
@@ -587,8 +636,24 @@ function onConn(m) {
 
 // ---------------- Voz ----------------
 // on: true (gravando), 'transcribing' (Whisper trabalhando) ou false
+// Enquanto o usuario dita, nada pode cortar a fala: o computador e avisado (o Claude Code espera antes de cada
+// acao) e a voz/alerta do Claude ficam guardados para depois que ele terminar.
+let dictTimer = null;
+const pendingAudio = [];
+function avisaDitando(on) {
+  if (!host || !host.isWeb) return;
+  clearInterval(dictTimer); dictTimer = null;
+  call('dictating', { on: !!on }).catch(() => {});
+  if (on) dictTimer = setInterval(() => { if (state.recording) call('dictating', { on: true }).catch(() => {}); }, 15000);
+}
+function quandoLivre(kind, fn) { if (state.recording) pendingAudio.push({ kind, fn }); else fn(); }
 function setRecording(on) {
+  const was = !!state.recording;
   state.recording = on;
+  if (was !== !!on) {
+    avisaDitando(on);
+    if (!on && pendingAudio.length) { const q = pendingAudio.splice(0); setTimeout(() => { if (!state.recording) q.forEach((x) => x.fn()); else pendingAudio.push(...q); }, 700); }
+  }
   const rec = on === true, tr = on === 'transcribing';
   $('micBtn').classList.toggle('recording', rec);
   $('micBtn').classList.toggle('transcribing', tr);
