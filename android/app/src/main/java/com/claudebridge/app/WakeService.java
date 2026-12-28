@@ -184,17 +184,38 @@ public class WakeService extends Service implements RecognitionListener {
         musicaEm = System.currentTimeMillis();
         main.removeCallbacks(pendingWake); wakePendente = false;
         Log.i(TAG, "comando: tocar musica");
+        if (tocarMusica(this)) lastHeard = "Tocando a " + MUSIC_PLAYLIST;
+        else update("Não consegui abrir o app Minha Música");
+        // continua ouvindo o "Ok Cláudio" normalmente (o reconhecedor nao foi parado)
+    }
+    /** Abre o Minha Musica tocando a PLAYLIST BOA no aleatorio — direto no celular, sem computador e sem internet. */
+    static boolean tocarMusica(Context c) {
         Intent i = new Intent(Intent.ACTION_MAIN).setClassName(MUSIC_PKG, MUSIC_PKG + ".MainActivity")
             .putExtra("playlist", MUSIC_PLAYLIST).putExtra("shuffle", true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try { startActivity(i); lastHeard = "Tocando a " + MUSIC_PLAYLIST; }
-        catch (Exception e) { Log.e(TAG, "abrir Minha Musica", e); update("Não consegui abrir o app Minha Música"); }
-        // continua ouvindo o "Ok Cláudio" normalmente (o reconhecedor nao foi parado)
+        try { c.startActivity(i); Log.i(TAG, "tocando a " + MUSIC_PLAYLIST); return true; }
+        catch (Exception e) { Log.e(TAG, "abrir Minha Musica", e); return false; }
+    }
+    /**
+     * O texto ditado (depois do "Ok Cláudio") e um pedido de musica? Ex.: "música", "Ok Cláudio música",
+     * "tocar música", "música offline". Fala curta (ate 4 palavras alem do nome), para nao pegar conversa normal.
+     */
+    static boolean ehPedidoMusica(String t) {
+        if (t == null) return false;
+        String s = t.toLowerCase(new java.util.Locale("pt", "BR")).replaceAll("[^\\p{L}\\s]", " ").trim();
+        if (s.isEmpty()) return false;
+        int resto = 0; boolean musica = false;
+        for (String w : s.split("\\s+")) {
+            if (w.matches("ok|oi|olá|ola|cláudio|claudio|claude|cláudia|claudia")) continue;
+            resto++;
+            if (w.matches("m[uú]sicas?|playlist|pleilist")) musica = true;
+        }
+        return musica && resto <= 4;
     }
     private void agendarWake() {
         if (waking || wakePendente) return;
         wakePendente = true;
-        main.postDelayed(pendingWake, 1300);
+        main.postDelayed(pendingWake, 1800); // da tempo de ouvir o "música" logo depois do "Ok Cláudio"
     }
 
     @Override public void onResult(String hyp) { Log.i(TAG, "result " + hyp.replaceAll("\\s+", " ")); tratarFinal(hyp); }

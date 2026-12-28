@@ -46,6 +46,8 @@ public class ChatActivity extends Activity {
     private final Handler h = new Handler(Looper.getMainLooper());
     private String loadedLink = null;
     private android.os.PowerManager.WakeLock screenLock;
+    /** A tela do Claude Bridge aberta agora (null = app fora da tela). O "Ok Claudio" usa para abrir o microfone aqui dentro. */
+    static volatile ChatActivity emFrente = null;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override protected void onCreate(Bundle b) {
@@ -178,7 +180,12 @@ public class ChatActivity extends Activity {
                 if (finished[0]) return; finished[0] = true;
                 ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                 String t = l != null && !l.isEmpty() && l.get(0) != null ? l.get(0).trim() : "";
-                destroySr(); toPage("final", "text", t.isEmpty() ? lastPartial[0] : t);
+                if (t.isEmpty()) t = lastPartial[0];
+                destroySr();
+                // "música": toca direto no celular, sem mandar para o computador
+                if (WakeService.ehPedidoMusica(t) && WakeService.tocarMusica(ChatActivity.this)) toPage("final", "text", "");
+                else toPage("final", "text", t);
+                fimDitado();
             }
             @Override public void onPartialResults(Bundle r) {
                 ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
@@ -187,9 +194,11 @@ public class ChatActivity extends Activity {
             @Override public void onError(int e) {
                 if (finished[0]) return; finished[0] = true;
                 destroySr();
-                if (!lastPartial[0].isEmpty()) toPage("final", "text", lastPartial[0]);
+                if (WakeService.ehPedidoMusica(lastPartial[0]) && WakeService.tocarMusica(ChatActivity.this)) toPage("final", "text", "");
+                else if (!lastPartial[0].isEmpty()) toPage("final", "text", lastPartial[0]);
                 else if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) toPage("final", "text", "");
                 else toPage("error", "message", "Erro no ditado (código " + e + "). Tente de novo.");
+                fimDitado();
             }
             @Override public void onReadyForSpeech(Bundle p) { toPage("listening", null, null); }
             @Override public void onBeginningOfSpeech() {}
@@ -204,7 +213,7 @@ public class ChatActivity extends Activity {
         i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000);
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000);
-        try { sr.startListening(i); } catch (Exception e) { destroySr(); toPage("error", "message", "Não consegui ligar o microfone."); }
+        try { sr.startListening(i); } catch (Exception e) { destroySr(); toPage("error", "message", "Não consegui ligar o microfone."); fimDitado(); }
     }
     private void stopSpeech() { if (sr != null) try { sr.stopListening(); } catch (Exception ignored) {} }
     private void destroySr() { if (sr != null) { try { sr.destroy(); } catch (Exception ignored) {} sr = null; } }
@@ -235,7 +244,18 @@ public class ChatActivity extends Activity {
         if (n == 0) toPage("speak_done", null, null);
     }
 
-    // ---------- escuta do "Ok Claudio": pausada enquanto o app esta na tela (libera o microfone) ----------
+    // ---------- escuta do "Ok Claudio": ligada tambem com o app na tela; so pausa durante o ditado ----------
+    /** Terminou o ditado: volta a esperar o "Ok Claudio" (com o app fora da tela o onPause ja religou). */
+    private void fimDitado() { if (emFrente == this) resumeWake(); }
+    /** "Ok Claudio" dito com o app aberto: abre o microfone na conversa atual, como um toque no botao. */
+    void ouvirPorOkClaudio() {
+        if (!pageReady || web == null) { // computador desligado: ouve pelo proprio celular (para a "música" funcionar)
+            try { startActivity(new Intent(this, ListenActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception e) { resumeWake(); }
+            return;
+        }
+        web.evaluateJavascript("(function(){try{if(!state.recording){toggleMic();return 'ok'}return 'ja'}catch(e){return 'erro'}})()",
+            (r) -> { if (r == null || !r.contains("ok")) resumeWake(); });
+    }
     private void pauseWake() { if (WakeService.running) startService(new Intent(this, WakeService.class).setAction(WakeService.ACTION_PAUSE)); }
     private void resumeWake() {
         if (WakeService.running) startService(new Intent(this, WakeService.class).setAction(WakeService.ACTION_RESUME));
@@ -244,8 +264,8 @@ public class ChatActivity extends Activity {
         Watchdog.schedule(this, Watchdog.INTERVAL);
     }
 
-    @Override protected void onResume() { super.onResume(); pauseWake(); if (loadedLink == null && web != null) { offlineTries = 0; h.removeCallbacks(autoRetry); h.postDelayed(autoRetry, 500); } }
-    @Override protected void onPause() { destroySr(); resumeWake(); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); emFrente = this; if (sr == null) resumeWake();if (loadedLink == null && web != null) { offlineTries = 0; h.removeCallbacks(autoRetry); h.postDelayed(autoRetry, 500); } }
+    @Override protected void onPause() { if (emFrente == this) emFrente = null; destroySr(); resumeWake(); super.onPause(); }
     @Override protected void onStop() {
         super.onStop();
         if (screenLock != null && screenLock.isHeld()) screenLock.release();

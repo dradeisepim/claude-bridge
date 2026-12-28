@@ -96,6 +96,8 @@ public class ListenActivity extends Activity implements RecognitionListener {
 
     private void send(String t) {
         if (sending || done) return;
+        // "música": toca direto no celular (sem abrir o Claude Bridge, sem computador, sem internet)
+        if (WakeService.ehPedidoMusica(t) && WakeService.tocarMusica(this)) { done = true; finishAndResume(); return; }
         sending = true;
         title.setText("Enviando…"); heard.setText("“" + t + "”");
         h.postDelayed(() -> openBridge(t), 500);
