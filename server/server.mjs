@@ -454,6 +454,12 @@ export function startServer({ host = '127.0.0.1', port, quiet = false } = {}) {
           case 'openLogs': reply(local ? openPath(LOGS) : false); break;
           case 'openFolder': reply(local && typeof m.path === 'string' && fs.existsSync(m.path) ? openPath(m.path) : false); break;
           case 'openSettings': reply(false); break;
+          // o usuario esta ditando por voz: o Claude Code espera (gancho PreToolUse le este arquivo) para nao cortar a fala
+          case 'dictating': {
+            const f = path.join(os.homedir(), '.claude', 'cb-ditando.flag');
+            try { if (m.on) fs.writeFileSync(f, String(Date.now())); else fs.rmSync(f, { force: true }); } catch {}
+            reply(true); break;
+          }
           case 'phoneInfo': reply(await phoneInfo(m.base)); break;
           case 'qr': reply(await QRCode.toString(String(m.text || ''), { type: 'svg', margin: 1 })); break;
           default: reply(null, 'comando desconhecido: ' + m.cmd);

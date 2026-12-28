@@ -44,12 +44,21 @@ public class WakeService extends Service implements RecognitionListener {
     static final String[] WAKE2 = {"cláudio", "cláudia"};
     static final String DECOY = "a o e é de do da que um uma para não sim por mais mas foi ao ele ela eu você tudo bem bom boa dia noite tarde está tá isso esse essa aqui ali lá agora depois antes hoje amanhã ontem obrigado obrigada entendi certo pode deixar faço fazer vou vai vamos olha olhe ou chegou cedo quero preciso pronto então também muito pouco nada gente porque mercado pão ótimo bonito";
     static final double MIN_CONF = 0.5;
+    // comando offline "tocar música" ou "Ok Cláudio, música": abre a PLAYLIST BOA no app Minha Música (com.daniel.musica), no aleatorio
+    static final String[] TOCAR = {"toca", "tocar", "toque", "toco"};
+    static final String[] MUSICA = {"música", "músicas", "playlist"};
+    static final String MUSIC_PKG = "com.daniel.musica", MUSIC_PLAYLIST = "PLAYLIST BOA";
 
     private Model model;
     private SpeechService speech;
     private PowerManager.WakeLock wakeLock;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Set<String> w1 = new HashSet<>(Arrays.asList(WAKE1)), w2 = new HashSet<>(Arrays.asList(WAKE2));
+    private final Set<String> wTocar = new HashSet<>(Arrays.asList(TOCAR)), wMusica = new HashSet<>(Arrays.asList(MUSICA));
+    /** "Ok Cláudio" ouvido no parcial: espera um pouco para ver se vem "tocar música" antes de abrir a tela de pedido. */
+    private final Runnable pendingWake = () -> { wakePendente = false; onWake(); };
+    private boolean wakePendente = false;
+    private long musicaEm = 0;
     private final Runnable autoResume = this::resume;
     private boolean startFailed = false;
 
@@ -103,7 +112,7 @@ public class WakeService extends Service implements RecognitionListener {
             if (speech != null) { SpeechService s = speech; speech = null; s.stop(); s.shutdown(); }
             JSONArray g = new JSONArray();
             Set<String> all = new HashSet<>(Arrays.asList(DECOY.split(" ")));
-            all.addAll(w1); all.addAll(w2);
+            all.addAll(w1); all.addAll(w2); all.addAll(wTocar); all.addAll(wMusica);
             for (String w : all) g.put(w);
             g.put("[unk]");
             Recognizer rec = new Recognizer(model, 16000.0f, g.toString());
@@ -153,19 +162,62 @@ public class WakeService extends Service implements RecognitionListener {
     /** Quando um parcial terminou em "ok/oi/olá" (relogio do celular). */
     private long okVistoEm = 0;
     private boolean okRecente() { return System.currentTimeMillis() - okVistoEm < 2500; }
-    @Override public void onResult(String hyp) { Log.i(TAG, "result " + hyp.replaceAll("\\s+", " ")); if (!waking && isWake(hyp)) main.post(this::onWake); }
-    @Override public void onFinalResult(String hyp) { Log.i(TAG, "final " + hyp.replaceAll("\\s+", " ")); if (!waking && isWake(hyp)) main.post(this::onWake); }
+    /**
+     * Comando de musica: "Ok Cláudio, música" (nome e, logo depois, "música") ou só "tocar música"
+     * (fala curta, para nao disparar no meio de uma conversa).
+     */
+    boolean isMusica(String[] p) {
+        for (int i = 0; i < p.length; i++) {
+            if (!wMusica.contains(p[i])) continue;
+            for (int j = Math.max(0, i - 3); j < i; j++) if (w2.contains(p[j])) return true;
+            if (p.length <= 4 && ((i >= 1 && wTocar.contains(p[i - 1])) || (i >= 2 && wTocar.contains(p[i - 2])))) return true;
+        }
+        return false;
+    }
+    private String[] palavras(String hyp, String campo) {
+        try { return new JSONObject(hyp).optString(campo, "").trim().split("\\s+"); } catch (Exception e) { return new String[0]; }
+    }
+    /** Toca a PLAYLIST BOA no aleatorio, sem internet e sem abrir a tela de pedido. */
+    private void onMusica() {
+        if (System.currentTimeMillis() - musicaEm < 6000) return; // a mesma fala chega no parcial e no resultado
+        if (ehVozDoClaude()) return;
+        musicaEm = System.currentTimeMillis();
+        main.removeCallbacks(pendingWake); wakePendente = false;
+        Log.i(TAG, "comando: tocar musica");
+        Intent i = new Intent(Intent.ACTION_MAIN).setClassName(MUSIC_PKG, MUSIC_PKG + ".MainActivity")
+            .putExtra("playlist", MUSIC_PLAYLIST).putExtra("shuffle", true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { startActivity(i); lastHeard = "Tocando a " + MUSIC_PLAYLIST; }
+        catch (Exception e) { Log.e(TAG, "abrir Minha Musica", e); update("Não consegui abrir o app Minha Música"); }
+        // continua ouvindo o "Ok Cláudio" normalmente (o reconhecedor nao foi parado)
+    }
+    private void agendarWake() {
+        if (waking || wakePendente) return;
+        wakePendente = true;
+        main.postDelayed(pendingWake, 1300);
+    }
+
+    @Override public void onResult(String hyp) { Log.i(TAG, "result " + hyp.replaceAll("\\s+", " ")); tratarFinal(hyp); }
+    @Override public void onFinalResult(String hyp) { Log.i(TAG, "final " + hyp.replaceAll("\\s+", " ")); tratarFinal(hyp); }
+    private void tratarFinal(String hyp) {
+        if (waking) return;
+        if (isMusica(palavras(hyp, "text"))) { main.post(this::onMusica); return; }
+        if (System.currentTimeMillis() - musicaEm < 6000) return;
+        if (isWake(hyp)) main.post(() -> { main.removeCallbacks(pendingWake); wakePendente = false; onWake(); });
+    }
     @Override public void onPartialResult(String hyp) {
         if (hyp.equals(lastPartialLog)) return;
         lastPartialLog = hyp;
         Log.i(TAG, "partial " + hyp.replaceAll("\\s+", " "));
         // reage ja no meio da fala, mas so com o par completo ("ok/oi/olá" + "cláudio/cláudia") colado
         try {
-            String[] p = new JSONObject(hyp).optString("partial", "").trim().split("\\s+");
+            String[] p = palavras(hyp, "partial");
+            if (isMusica(p) && !waking) { main.post(this::onMusica); return; }
+            if (System.currentTimeMillis() - musicaEm < 6000) return;
             for (int i = 1; i < p.length; i++)
-                if (w1.contains(p[i - 1]) && w2.contains(p[i]) && !waking) { main.post(this::onWake); return; }
+                if (w1.contains(p[i - 1]) && w2.contains(p[i]) && !waking) { main.post(this::agendarWake); return; }
             // o Vosk as vezes troca o parcial "ok" por "claudio" (apaga o "ok"): vale se o "ok" foi ouvido ha pouco
-            if (p.length > 0 && w2.contains(p[0]) && okRecente() && !waking) { main.post(this::onWake); return; }
+            if (p.length > 0 && w2.contains(p[0]) && okRecente() && !waking) { main.post(this::agendarWake); return; }
             if (p.length > 0 && w1.contains(p[p.length - 1])) okVistoEm = System.currentTimeMillis();
         } catch (Exception ignored) {}
     }
@@ -197,6 +249,14 @@ public class WakeService extends Service implements RecognitionListener {
         SpeechService s = speech; speech = null;
         if (s != null) { s.stop(); s.shutdown(); } // solta o microfone para a tela de pedido
         status = "Ativado! Pode falar…";
+        ChatActivity chat = ChatActivity.emFrente;
+        if (chat != null) { // o Claude Bridge ja esta na tela: abre o microfone ali mesmo, sem trocar de tela
+            Log.i(TAG, "Ok Claudio com o app aberto: abrindo o microfone na conversa");
+            main.removeCallbacks(autoResume);
+            main.postDelayed(chat::ouvirPorOkClaudio, 300); // tempo para o Vosk soltar o microfone
+            main.postDelayed(autoResume, 60000); // seguranca: volta a ouvir mesmo se algo falhar
+            return;
+        }
         Intent i = new Intent(this, ListenActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         try { startActivity(i); }
@@ -212,7 +272,7 @@ public class WakeService extends Service implements RecognitionListener {
         waking = true;
         SpeechService s = speech; speech = null;
         if (s != null) { s.stop(); s.shutdown(); }
-        status = "Pausado enquanto o Claude Bridge está aberto";
+        status = "Pausado enquanto você fala com o Claude";
         update(status);
         main.postDelayed(autoResume, 30 * 60000); // seguranca: volta sozinho depois de 30 min
     }
